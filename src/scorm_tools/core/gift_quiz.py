@@ -8,7 +8,10 @@ banco de cuatro preguntas terminaba con dos, sin ningún aviso.
 
 from __future__ import annotations
 
+import json
 import re
+import shutil
+import subprocess
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -191,7 +194,149 @@ def _interpretar_respuestas(prompt: str, titulo: str, cuerpo: str) -> Tuple[Opti
     return {"title": titulo or "Opción Múltiple", "prompt": prompt, "type": "multiple_choice", "options": opciones}, ""
 
 
+def _texto_voight(campo: Any) -> str:
+    if isinstance(campo, dict):
+        return str(campo.get("text") or "").strip()
+    return str(campo or "").strip()
+
+
+def _parsear_con_voight(gift_text: str) -> Optional[ResultadoGift]:
+    """Delega el parseo GIFT al dueño (`voight convert gift-to-json -`) si está disponible."""
+    voight_bin = shutil.which("voight")
+    if not voight_bin:
+        return None
+    try:
+        proc = subprocess.run(
+            [voight_bin, "convert", "gift-to-json", "-"],
+            input=gift_text,
+            text=True,
+            capture_output=True,
+            timeout=15,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if proc.returncode != 0 or not proc.stdout.strip():
+        return None
+    try:
+        data = json.loads(proc.stdout)
+    except json.JSONDecodeError:
+        return None
+    if not isinstance(data, dict) or not data.get("success"):
+        return None
+
+    bloques_crudos = [b for b in _bloques(gift_text) if not b.lstrip().upper().startswith("$CATEGORY")]
+    resultado = ResultadoGift()
+    idx_bloque = 0
+    for q in data.get("questions", []):
+        if not isinstance(q, dict):
+            continue
+        tipo = q.get("type", "")
+        if tipo == "Category":
+            continue
+        bloque_raw = bloques_crudos[idx_bloque] if idx_bloque < len(bloques_crudos) else ""
+        idx_bloque += 1
+        titulo = str(q.get("title") or "").strip()
+        prompt = _texto_voight(q.get("stem"))
+        etiqueta = titulo or prompt[:40].replace("\n", " ")
+
+        if q.get("hasEmbeddedAnswers"):
+            grupos = _grupos_de_llaves(bloque_raw) if bloque_raw else []
+            prefijo = f"{len(grupos)} respuestas incrustadas" if len(grupos) > 1 else "respuestas incrustadas"
+            resultado.omitidas.append({
+                "titulo": etiqueta,
+                "motivo": f"{prefijo} en el enunciado (cloze), no soportadas por el cuestionario",
+            })
+            continue
+        if tipo == "Description":
+            resultado.omitidas.append({"titulo": etiqueta, "motivo": "sin bloque de respuestas { }: es una descripción"})
+            continue
+        if tipo == "Essay":
+            resultado.omitidas.append({"titulo": etiqueta, "motivo": "pregunta de ensayo (sin respuesta que corregir)"})
+            continue
+        if tipo == "Matching":
+            resultado.omitidas.append({"titulo": etiqueta, "motivo": "emparejamiento (no soportado por el cuestionario)"})
+            continue
+
+        if tipo == "TF":
+            is_true = bool(q.get("isTrue"))
+            pregunta: Dict[str, Any] = {
+                "title": titulo or "Verdadero o Falso",
+                "prompt": prompt,
+                "type": "true_false",
+                "correct": is_true,
+            }
+            fb = _texto_voight(q.get("trueFeedback") if is_true else q.get("falseFeedback")) or _texto_voight(q.get("globalFeedback"))
+            if fb:
+                pregunta["feedback"] = fb
+            resultado.preguntas.append(pregunta)
+        elif tipo == "MC":
+            opciones = []
+            for c in q.get("choices", []):
+                txt = _texto_voight(c.get("text"))
+                if not txt:
+                    continue
+                op: Dict[str, Any] = {"text": txt, "correct": bool(c.get("is_correct"))}
+                fb = _texto_voight(c.get("feedback"))
+                if fb:
+                    op["feedback"] = fb
+                opciones.append(op)
+            if not opciones:
+                resultado.omitidas.append({"titulo": etiqueta, "motivo": "respuestas que no se pudieron interpretar"})
+            else:
+                resultado.preguntas.append({
+                    "title": titulo or "Opción Múltiple",
+                    "prompt": prompt,
+                    "type": "multiple_choice",
+                    "options": opciones,
+                })
+        elif tipo == "Short":
+            answers = [_texto_voight(c.get("text")) for c in q.get("choices", []) if _texto_voight(c.get("text"))]
+            if not answers:
+                resultado.omitidas.append({"titulo": etiqueta, "motivo": "respuestas que no se pudieron interpretar"})
+            else:
+                resultado.preguntas.append({
+                    "title": titulo or "Respuesta corta",
+                    "prompt": prompt,
+                    "type": "short_answer",
+                    "answers": answers,
+                })
+        elif tipo == "Numerical":
+            respuestas: List[Dict[str, float]] = []
+            invalida = False
+            for c in q.get("choices", []):
+                raw = _texto_voight(c.get("text"))
+                parsed = _interpretar_numerica("#" + raw) if raw else None
+                if not parsed:
+                    invalida = True
+                    break
+                respuestas.extend(parsed)
+            if not q.get("choices") and bloque_raw:
+                grupos = _grupos_de_llaves(bloque_raw)
+                if len(grupos) == 1:
+                    abre, cierra = grupos[0]
+                    parsed = _interpretar_numerica(bloque_raw[abre + 1:cierra].strip())
+                    if parsed:
+                        respuestas = parsed
+                        invalida = False
+            if invalida or not respuestas:
+                resultado.omitidas.append({"titulo": etiqueta, "motivo": "respuesta numérica que no se pudo interpretar"})
+            else:
+                resultado.preguntas.append({
+                    "title": titulo or "Numérica",
+                    "prompt": prompt,
+                    "type": "numeric",
+                    "answers": respuestas,
+                })
+        else:
+            resultado.omitidas.append({"titulo": etiqueta, "motivo": f"tipo de pregunta no soportado ({tipo})"})
+    return resultado
+
+
 def parsear_gift(gift_text: str) -> ResultadoGift:
+    delegado = _parsear_con_voight(gift_text)
+    if delegado is not None:
+        return delegado
     resultado = ResultadoGift()
     for bloque in _bloques(gift_text):
         if bloque.lstrip().upper().startswith("$CATEGORY"):
