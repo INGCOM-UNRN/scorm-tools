@@ -15,6 +15,7 @@ from .core.ecosystem import (
     generate_memory_diagram,
     gift_to_scorm_sco,
     idkfa_to_scorm_tracing,
+    myst_to_scorm,
     parse_scorm_tracking_log,
     scaffold_wasm_playground,
 )
@@ -269,3 +270,65 @@ def cmd_playground(
         console.print(f"[green]Paquete .zip compilado en:[/green] {zip_out}")
 
 
+
+
+@app.command("from-myst")
+def cmd_from_myst(
+    sitio: Path = typer.Argument(..., exists=True, file_okay=False, help="Directorio del sitio MyST (el que tiene myst.yml)."),
+    target: Path = typer.Argument(..., help="Directorio destino del curso SCORM."),
+    version: ScormVersion = typer.Option(
+        ScormVersion.SCORM_2004_4ED, "--scorm-version", help="Versión SCORM (1.2 o 2004)."
+    ),
+    title: Optional[str] = typer.Option(None, "--title", "-t", help="Título del curso (por omisión, el de myst.yml)."),
+    aprobacion: int = typer.Option(
+        70, "--aprobacion", min=0, max=100,
+        help="Nota (0-100) para aprobar una página con cuestionarios de voight o idkfa.",
+    ),
+    banco_deckard: list[Path] = typer.Option(
+        [], "--banco-deckard", help="Banco de deckard donde buscar los ejercicios que {deckard} nombra por id (repetible).",
+    ),
+    tema_dibu: Optional[str] = typer.Option(
+        None, "--tema-dibu", help="Theme de dibu para los diagramas (ink, color, high-contrast, dark o un archivo).",
+    ),
+    variantes_idkfa: int = typer.Option(
+        1, "--variantes-idkfa", min=1, help="Variantes que idkfa sortea por plantilla (cada una es una pregunta).",
+    ),
+    build: bool = typer.Option(False, "--build", "-b", help="Compilar automáticamente a archivo .zip."),
+    force: bool = typer.Option(False, "--force", "-f", help="Escribir en el directorio aunque ya tenga archivos."),
+    json_output: bool = typer.Option(False, "--json", help="Emite el resultado en formato JSON versionado."),
+) -> None:
+    """Convertí un sitio MyST en un curso SCORM (diagramas dibu, idkfa, deckard y cuestionarios de voight)."""
+    if target.is_dir() and any(target.iterdir()) and not force:
+        err_console.print(f"[red]Error:[/red] {target} ya tiene archivos; usá --force para escribir igual.")
+        raise typer.Exit(1)
+    avisos: list[str] = []
+    try:
+        resultado = myst_to_scorm(
+            sitio, target, version=version, titulo=title, aprobacion=aprobacion,
+            bancos_deckard=banco_deckard, tema_dibu=tema_dibu, variantes_idkfa=variantes_idkfa, avisos=avisos,
+        )
+    except (OSError, ValueError) as exc:
+        err_console.print(f"[red]Error al convertir el sitio MyST:[/red] {exc}")
+        raise typer.Exit(1) from exc
+
+    if not json_output:
+        for aviso in avisos:
+            err_console.print(f"[yellow]Aviso:[/yellow] {aviso}")
+    zip_out = None
+    if build:
+        # with_suffix pisaría lo que sigue al último punto (`curso-1.2` → `curso-1.zip`).
+        zip_out = target.with_name(target.name + ".zip")
+        build_package(target, zip_out)
+    if json_output:
+        _emit_json("from-myst", {
+            "directorio": str(target), "titulo": resultado.course.title, "paginas": resultado.paginas,
+            "actividades": resultado.actividades, "evaluables": resultado.evaluables,
+            "diagramas": resultado.diagramas, "avisos": avisos, "zip": str(zip_out) if zip_out else None,
+        })
+        return
+    console.print(
+        f"[green]Curso SCORM generado en[/green] {target}: {resultado.paginas} páginas, "
+        f"{resultado.actividades} actividades ({resultado.evaluables} evaluables), {resultado.diagramas} diagramas."
+    )
+    if zip_out:
+        console.print(f"[green]Paquete .zip compilado en:[/green] {zip_out}")

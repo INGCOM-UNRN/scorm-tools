@@ -1,0 +1,327 @@
+"""from-myst: un sitio MyST con diagramas dibu, ejercicios deckard, tracing idkfa y cuestionarios voight.
+
+Las herramientas del ecosistema se fijan con SCORM_TOOLS_<NOMBRE>: vacías (no instaladas) o un
+dibu simulado que habla el protocolo de `dibu batch`. La prueba con idkfa, voight y dibu de
+verdad corre solo si están en el PATH.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import shutil
+import sys
+import zipfile
+from pathlib import Path
+
+import pytest
+import yaml
+from typer.testing import CliRunner
+
+from scorm_tools.cli import app
+from scorm_tools.core.myst_ecosistema import restaurar_codigo, visibilidad_solucion
+from scorm_tools.core.myst_render import partir_opciones
+from scorm_tools.core.validator import validate_package
+
+runner = CliRunner()
+
+PLANTILLA_IDKFA = """// ¿Qué imprime el programa?
+#include <stdio.h>
+#define __n__ 3
+int main(void) {
+    printf("%d", __n__ * 2);
+    return 0;
+}
+// ¿Qué valor se imprime?
+
+/*name
+Doble de n
+*/
+
+/*var
+n: range(2, 5)
+*/
+
+/*correcta
+# __n__ * 2
+*/
+
+/*opciones
+Error de compilación.
+*/
+"""
+
+DIBU_SIMULADO = """#!{python}
+import json, sys
+for linea in sys.stdin:
+    pedido = json.loads(linea)
+    bloque = pedido["block"]
+    if bloque.get("type") == "roto":
+        print(json.dumps({{"id": pedido["id"], "error": "tipo de bloque no soportado"}}))
+    else:
+        svg = '<svg xmlns="http://www.w3.org/2000/svg" role="img" aria-label="x"><text>' + bloque["type"] + "</text></svg>"
+        print(json.dumps({{"id": pedido["id"], "svg": svg}}))
+"""
+
+
+@pytest.fixture(autouse=True)
+def sin_herramientas(monkeypatch):
+    for nombre in ("DIBU", "IDKFA", "VOIGHT"):
+        monkeypatch.setenv(f"SCORM_TOOLS_{nombre}", "")
+
+
+@pytest.fixture
+def dibu_simulado(tmp_path, monkeypatch) -> Path:
+    script = tmp_path / "dibu-simulado"
+    script.write_text(DIBU_SIMULADO.format(python=sys.executable), encoding="utf-8")
+    script.chmod(0o755)
+    monkeypatch.setenv("SCORM_TOOLS_DIBU", str(script))
+    return script
+
+
+def _escribir(raiz: Path, archivos: dict[str, str]) -> Path:
+    for rel, texto in archivos.items():
+        destino = raiz / rel
+        destino.parent.mkdir(parents=True, exist_ok=True)
+        destino.write_text(texto, encoding="utf-8")
+    return raiz
+
+
+@pytest.fixture
+def sitio(tmp_path) -> Path:
+    raiz = tmp_path / "sitio"
+    _escribir(raiz, {
+        "myst.yml": """version: 1
+project:
+  title: Programación I
+  toc:
+    - file: index.md
+    - file: temas/arreglos.md
+      children:
+        - file: temas/practica.md
+    - title: Evaluación
+      children:
+        - file: temas/quiz.md
+""",
+        "index.md": "---\ntitle: Bienvenida\nsubtitle: Arreglos en C\n---\n\nVer [los arreglos](temas/arreglos.md).\n\n"
+                    ":::{note}\nUna **nota**.\n:::\n\n![Logo](img/logo.png)\n",
+        "temas/arreglos.md": "(sec-arreglos)=\n# Arreglos\n\n```estructura\ntype: array\ntitle: Arreglo\nvalues: [1, 2]\n```\n\n"
+                             ":::{dibu}\n:caption: La pila.\n:label: fig-pila\ntype: stack\nvalues: [3, 7]\n:::\n\n"
+                             "Ver la {ref}`fig-pila` y {doc}`practica`.\n",
+        "temas/practica.md": "# Práctica\n\nVolvé a [](#sec-arreglos).\n\n```{deckard} ../banco/contar-pares\n```\n\n"
+                             "## Tracing\n\n:::{idkfa} ../plantillas/doble.c\n:::\n",
+        "temas/quiz.md": "# Autoevaluación\n\n:::{voight} ../bancos/arreglos.gift\n:titulo: Arreglos\n:::\n\n"
+                         "```{cuestionario}\n::VF::2 + 2 = 4 {T}\n```\n",
+        "bancos/arreglos.gift": "::Indice::¿Primer índice? {=0 ~1 ~-1}\n\n::VF::Los arreglos conocen su tamaño. {F}\n\n"
+                                "::Corta::¿Qué operador da el tamaño? {=sizeof}\n\n::Num::¿Bytes de int v[4]? {#16}\n",
+        "plantillas/doble.c": PLANTILLA_IDKFA,
+        "banco/contar-pares/ejercicio.yaml": "id: contar-pares\ntitulo: Contar pares\ntema: arreglos\nbloom: 3\nminutos: 15\n"
+                                             "starter_code: int contar_pares(const int v[], int n);\n"
+                                             "pistas: [Recorré el arreglo.]\nvisibilidad_solucion: desplegable\n",
+        "banco/contar-pares/enunciado.md": "# Contar pares\n\nContá los pares.\n",
+        "banco/contar-pares/solucion.c": "int contar_pares(const int v[], int n) { return 0; }\n",
+    })
+    (raiz / "img").mkdir()
+    (raiz / "img" / "logo.png").write_bytes(b"\x89PNG\r\n\x1a\n")
+    return raiz
+
+
+def _convertir(sitio: Path, destino: Path, *extra: str) -> dict:
+    res = runner.invoke(app, ["from-myst", str(sitio), str(destino), "--json", *extra])
+    assert res.exit_code == 0, res.output
+    datos = json.loads(res.output)
+    assert datos["comando"] == "from-myst" and datos["schema_version"] == "1.0.0"
+    return datos
+
+
+def _config_pagina(pagina: Path) -> dict:
+    m = re.search(r'<script type="application/json" id="scorm-pagina">(.*?)</script>', pagina.read_text(encoding="utf-8"), re.S)
+    assert m
+    return json.loads(m.group(1))
+
+
+def test_el_sitio_queda_un_paquete_valido_y_accesible(sitio, tmp_path, dibu_simulado):
+    destino = tmp_path / "curso"
+    datos = _convertir(sitio, destino, "--build")
+    assert (datos["paginas"], datos["actividades"], datos["diagramas"]) == (4, 4, 2)
+
+    informe = validate_package(Path(datos["zip"]), a11y=True)
+    assert informe.ok, informe.errors
+
+    curso = yaml.safe_load((destino / "scorm.yaml").read_text(encoding="utf-8"))
+    items = curso["organizations"][0]["items"]
+    assert [i["title"] for i in items] == ["Bienvenida", "Arreglos", "Evaluación"]
+    # Una página con hijos no se lanza: queda como primer hijo de su grupo.
+    assert "resource" not in items[1] and items[1]["children"][0]["resource"] == "RES-TEMAS-ARREGLOS"
+    # El umbral de aprobación va solo en las páginas con algo que calificar.
+    assert "mastery_score" not in items[0]
+    assert items[2]["children"][0]["mastery_score"] == 70
+
+    with zipfile.ZipFile(datos["zip"]) as zf:
+        nombres = set(zf.namelist())
+    assert {"myst-scorm.js", "myst-scorm.css", "img/logo.png", "temas/quiz.html"} <= nombres
+
+
+def test_el_manifiesto_lista_los_archivos_antes_que_las_dependencias(sitio, tmp_path):
+    destino = tmp_path / "curso"
+    _convertir(sitio, destino, "--build", "--scorm-version", "1.2")
+    # with_suffix habría dejado «curso.zip» igual, pero con «curso-1.2» perdía el «.2».
+    with zipfile.ZipFile(tmp_path / "curso.zip") as zf:
+        manifiesto = zf.read("imsmanifest.xml").decode("utf-8")
+    bloque = manifiesto[manifiesto.index('identifier="RES-INDEX"'):]
+    bloque = bloque[: bloque.index("</resource>")]
+    assert bloque.index("<file") < bloque.index("<dependency")
+
+
+def test_el_zip_conserva_el_nombre_del_directorio(sitio, tmp_path):
+    datos = _convertir(sitio, tmp_path / "curso-1.2", "--build")
+    assert datos["zip"].endswith("curso-1.2.zip")
+
+
+def test_dibu_dibuja_con_un_solo_lote_y_las_paginas_listan_sus_svg(sitio, tmp_path, dibu_simulado):
+    destino = tmp_path / "curso"
+    _convertir(sitio, destino)
+    html = (destino / "temas" / "arreglos.html").read_text(encoding="utf-8")
+    svgs = re.findall(r'src="\.\./(diagramas/dibu-[0-9a-f]{12}\.svg)"', html)
+    assert len(svgs) == 2 and all((destino / s).is_file() for s in svgs)
+    assert 'alt="Arreglo"' in html and "<figcaption>La pila.</figcaption>" in html
+    curso = yaml.safe_load((destino / "scorm.yaml").read_text(encoding="utf-8"))
+    recurso = next(r for r in curso["resources"] if r["href"] == "temas/arreglos.html")
+    assert set(svgs) <= set(recurso["files"])
+
+
+def test_un_bloque_que_dibu_rechaza_queda_como_yaml_con_aviso(tmp_path, dibu_simulado):
+    raiz = _escribir(tmp_path / "s", {"index.md": "# Inicio\n\n```dibu\ntype: roto\n```\n"})
+    datos = _convertir(raiz, tmp_path / "curso")
+    assert datos["diagramas"] == 0
+    assert any("tipo de bloque no soportado" in a for a in datos["avisos"])
+    assert 'class="dibu-sin-dibujar"' in (tmp_path / "curso" / "index.html").read_text(encoding="utf-8")
+
+
+def test_sin_dibu_los_diagramas_quedan_como_yaml(sitio, tmp_path):
+    datos = _convertir(sitio, tmp_path / "curso")
+    assert datos["diagramas"] == 0
+    assert any("dibu no está instalado" in a and "2 diagrama(s)" in a for a in datos["avisos"])
+
+
+def test_cuestionario_voight_lleva_las_claves_para_corregir(sitio, tmp_path):
+    destino = tmp_path / "curso"
+    _convertir(sitio, destino)
+    config = _config_pagina(destino / "temas" / "quiz.html")
+    assert config["aprobacion"] == 70
+    banco, en_linea = config["actividades"]
+    assert banco["titulo"] == "Arreglos" and banco["evaluable"]
+    assert [c["tipo"] for c in banco["claves"]] == ["opcion", "vf", "corta", "numerica"]
+    assert banco["claves"][0]["correctas"] == [0]
+    assert banco["claves"][1]["correcta"] is False
+    assert banco["claves"][2]["respuestas"] == ["sizeof"]
+    assert banco["claves"][3]["respuestas"][0]["value"] == 16
+    assert en_linea["claves"] == [{"tipo": "vf", "correcta": True}]
+
+
+def test_deckard_muestra_el_ejercicio_y_solo_registra_completitud(sitio, tmp_path):
+    destino = tmp_path / "curso"
+    _convertir(sitio, destino)
+    html = (destino / "temas" / "practica.html").read_text(encoding="utf-8")
+    assert "Tema: arreglos · Bloom: 3 · Tiempo estimado: 15 min" in html
+    # El `#` del enunciado queda debajo del título de la actividad (h2 → h3).
+    assert '<h3 id="contar-pares">Contar pares</h3>' in html
+    assert "<summary>Pista 1</summary>" in html and "<summary>Ver la solución</summary>" in html
+    ejercicio = _config_pagina(destino / "temas" / "practica.html")["actividades"][0]
+    assert ejercicio["tipo"] == "ejercicio" and ejercicio["evaluable"] is False
+
+
+def test_deckard_por_id_en_el_banco_y_solucion_oculta(sitio, tmp_path):
+    (sitio / "temas" / "practica.md").write_text(
+        "# Práctica\n\n:::{deckard} contar-pares\n:solucion: oculta\n:::\n", encoding="utf-8")
+    destino = tmp_path / "curso"
+    _convertir(sitio, destino, "--banco-deckard", str(sitio / "banco"))
+    html = (destino / "temas" / "practica.html").read_text(encoding="utf-8")
+    assert "Contar pares" in html and "contar_pares(const int v[], int n) { return 0; }" not in html
+
+
+def test_la_directiva_no_puede_publicar_una_solucion_mas_de_lo_que_permite_el_ejercicio():
+    assert visibilidad_solucion({"visibilidad_solucion": "desplegable"}, "publica") == "desplegable"
+    assert visibilidad_solucion({"visibilidad_solucion": "publica"}, "oculta") == "oculta"
+    assert visibilidad_solucion({"visibilidad_solucion": "protegida"}, None) == "oculta"
+    assert visibilidad_solucion({}, None) == "desplegable"
+
+
+def test_idkfa_sin_herramientas_registra_sin_calificar(sitio, tmp_path):
+    destino = tmp_path / "curso"
+    datos = _convertir(sitio, destino)
+    assert any("se usa la plantilla sin sortear" in a for a in datos["avisos"])
+    tracing = _config_pagina(destino / "temas" / "practica.html")["actividades"][1]
+    assert tracing["evaluable"] is False and tracing["claves"][0]["sin_clave"] is True
+    html = (destino / "temas" / "practica.html").read_text(encoding="utf-8")
+    # Los bloques de metadatos de idkfa no se muestran como código.
+    assert "/*var" not in html and "/*correcta" not in html
+
+
+@pytest.mark.skipif(not all(shutil.which(h) for h in ("idkfa", "voight", "gcc")),
+                    reason="requiere idkfa, voight y gcc instalados")
+def test_idkfa_y_voight_reales_sortean_una_variante_evaluable(sitio, tmp_path, monkeypatch):
+    for nombre in ("IDKFA", "VOIGHT"):
+        monkeypatch.delenv(f"SCORM_TOOLS_{nombre}")
+    destino = tmp_path / "curso"
+    _convertir(sitio, destino)
+    tracing = _config_pagina(destino / "temas" / "practica.html")["actividades"][1]
+    assert tracing["evaluable"] is True and len(tracing["claves"][0]["correctas"]) == 1
+    html = (destino / "temas" / "practica.html").read_text(encoding="utf-8")
+    assert "#include &lt;stdio.h&gt;" in html and "＃" not in html
+
+
+def test_referencias_cruzadas_entre_paginas(sitio, tmp_path):
+    destino = tmp_path / "curso"
+    _convertir(sitio, destino)
+    practica = (destino / "temas" / "practica.html").read_text(encoding="utf-8")
+    assert '<a href="arreglos.html#sec-arreglos">Arreglos</a>' in practica
+    arreglos = (destino / "temas" / "arreglos.html").read_text(encoding="utf-8")
+    assert '<a href="#fig-pila">La pila.</a>' in arreglos and '<a href="practica.html">Práctica</a>' in arreglos
+    inicio = (destino / "index.html").read_text(encoding="utf-8")
+    assert '<a href="temas/arreglos.html">los arreglos</a>' in inicio
+    assert '<h1>Bienvenida</h1>\n<p class="subtitulo">Arreglos en C</p>' in inicio
+    assert 'href="../myst-scorm.css"' in arreglos and 'href="myst-scorm.css"' in inicio
+
+
+def test_sin_myst_yml_toma_los_md_por_carpeta(tmp_path):
+    raiz = _escribir(tmp_path / "s", {"README.md": "# Inicio\n", "b.md": "# B\n", "a.md": "# A\n",
+                                      "unidad/index.md": "# Unidad\n", "unidad/tema.md": "# Tema\n",
+                                      "_build/x.md": "# No\n"})
+    datos = _convertir(raiz, tmp_path / "curso")
+    assert datos["paginas"] == 5
+    curso = yaml.safe_load((tmp_path / "curso" / "scorm.yaml").read_text(encoding="utf-8"))
+    assert [i["title"] for i in curso["organizations"][0]["items"]] == ["Inicio", "A", "B", "Unidad"]
+
+
+def test_directiva_desconocida_y_banco_inexistente_se_avisan(tmp_path):
+    raiz = _escribir(tmp_path / "s", {"index.md": "# Inicio\n\n```{rara}\nhola\n```\n\n```{voight} no.gift\n```\n"})
+    datos = _convertir(raiz, tmp_path / "curso")
+    assert any("{rara}" in a for a in datos["avisos"])
+    assert any("no existe el banco no.gift" in a for a in datos["avisos"])
+
+
+def test_destino_con_archivos_pide_force(sitio, tmp_path):
+    destino = tmp_path / "curso"
+    destino.mkdir()
+    (destino / "algo.txt").write_text("x", encoding="utf-8")
+    res = runner.invoke(app, ["from-myst", str(sitio), str(destino)])
+    assert res.exit_code == 1 and "--force" in res.output
+
+
+def test_un_sitio_que_no_existe_es_un_error_de_uso(tmp_path):
+    res = runner.invoke(app, ["from-myst", str(tmp_path / "no_existe"), str(tmp_path / "c")], env={"COLUMNS": "200"})
+    assert res.exit_code == 2 and "no_existe" in res.output
+
+
+def test_restaurar_codigo_deshace_la_proteccion_de_voight_solo_en_el_codigo():
+    texto = "Usá ＃ afuera.\n```c\n＃include ＜stdio.h＞↵\n↵\nint main() ｛↵\n····return 0;↵\n｝\n```\nY `a ⩵ b`."
+    assert restaurar_codigo(texto) == (
+        "Usá ＃ afuera.\n```c\n#include <stdio.h>\n\nint main() {\n    return 0;\n}\n```\nY `a == b`."
+    )
+
+
+def test_partir_opciones_de_una_directiva():
+    assert partir_opciones(":caption: Hola\n:width: 50%\ntype: stack\n") == (
+        {"caption": "Hola", "width": "50%"}, "type: stack\n")
+    assert partir_opciones("---\nalt: x\n---\ncuerpo") == ({"alt": "x"}, "cuerpo")
