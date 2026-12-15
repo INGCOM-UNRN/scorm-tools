@@ -10,10 +10,11 @@ from __future__ import annotations
 
 import json
 import re
-import shutil
 import subprocess
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Tuple
+
+from .herramientas import binario
 
 _DEL_ESCAPE = re.compile(r"\\([{}=~#:%\\])")
 
@@ -202,7 +203,7 @@ def _texto_voight(campo: Any) -> str:
 
 def _parsear_con_voight(gift_text: str) -> Optional[ResultadoGift]:
     """Delega el parseo GIFT al dueño (`voight convert gift-to-json -`) si está disponible."""
-    voight_bin = shutil.which("voight")
+    voight_bin = binario("voight")
     if not voight_bin:
         return None
     try:
