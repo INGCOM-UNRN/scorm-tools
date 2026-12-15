@@ -17,6 +17,7 @@ para crear, gestionar y validar contenido compatible con el estándar **SCORM**
 - Validación rigurosa de manifiestos `imsmanifest.xml` contra los esquemas XSD oficiales provistos localmente.
 - Accesibilidad de las páginas HTML del paquete (`validate --a11y`, criterios de WCAG 2.1): idioma, `<title>`, texto alternativo, orden de encabezados, enlaces, campos sin etiqueta, iframes, subtítulos y contraste.
 - Scaffolding declarativo de cursos a través de archivo de configuración `scorm.yaml`.
+- Conversión de sitios MyST a cursos SCORM (`from-myst`), con diagramas de `dibu`, ejercicios de `deckard`, tracing de `idkfa` y cuestionarios de `voight`.
 - Generación de paquetes comprimidos `.zip` listos para desplegar en plataformas LMS.
 
 ### Qué no cubre (Límites y Delegación)
@@ -33,6 +34,7 @@ para crear, gestionar y validar contenido compatible con el estándar **SCORM**
 
 ### Dependencias Externas y Binarios
 - Ninguno obligatorio.
+- Opcionales para `from-myst`: `dibu` (diagramas), `voight` (bancos de preguntas), `idkfa` y `gcc` (tracing); `scorm-tools doctor` informa cuáles están.
 
 ### Integración en el Ecosistema
 - CLI `scorm-tools`.
@@ -149,12 +151,42 @@ uv run scorm-tools from-deckard guia.yaml -o ./scorm-guia
 uv run scorm-tools from-gift preguntas.gift -o ./scorm-preguntas
 uv run scorm-tools from-idkfa plantilla.c -o ./scorm-tracing
 
+# Convertir un sitio MyST entero (un SCO por página del índice de myst.yml)
+uv run scorm-tools from-myst ./apunte ./scorm-apunte --build
+
 # Auditar código C embebido en recursos interactivos
 uv run scorm-tools audit-c ./mi-curso
 
 # Servidor de desarrollo interactivo con runtime SCORM simulado
 uv run scorm-tools playground ./mi-curso --port 8080
 ```
+
+### `from-myst` — de un sitio MyST a un curso SCORM
+
+```bash
+uv run scorm-tools from-myst ./apunte ./scorm-apunte --build --banco-deckard ../banco
+```
+
+Lee `myst.yml` (o, sin él, todos los `.md` por carpeta) y genera **un SCO por página** del
+índice, con la jerarquía de `toc` como organización del curso. Las páginas se renderizan a HTML
+estático y accesible (admoniciones, figuras, código, matemática, `include`, referencias cruzadas
+`{ref}`/`{doc}`/`[](#etiqueta)`…). Lo que no tiene equivalente se informa como aviso.
+
+Además entiende cuatro etiquetas del ecosistema, cada una resuelta por su dueño:
+
+| Etiqueta | Qué genera | Quién lo resuelve |
+| :--- | :--- | :--- |
+| ```` ```{dibu} ````, ```` ```estructura ````, ```` ```statics ```` | Diagrama SVG (opciones `:caption:`, `:label:`, `:alt:`, `:width:`, `:align:`, `:theme:`; argumento opcional: un `.yaml`). | `dibu batch` (un solo proceso para todo el sitio). |
+| ```` ```{voight} banco.gift ```` (alias `{cuestionario}`) | Cuestionario autoevaluable (opción múltiple, V/F, respuesta corta y numérica). Banco `.gift`, Moodle `.xml` o GIFT en el cuerpo. Opciones `:titulo:`, `:peso:`. | `voight convert xml-to-gift` / `gift-to-json`. |
+| ```` ```{idkfa} plantilla.c ```` | Pregunta de tracing con variantes sorteadas y verificadas con gcc. Opciones `:titulo:`, `:variantes:`, `:peso:`. | `idkfa -t … --json`, y su Moodle XML pasa por voight. |
+| ```` ```{deckard} carpeta-o-id ```` | Ejercicio: enunciado, código inicial, pistas y solución según `visibilidad_solucion` (la opción `:solucion:` solo puede restringirla). | Lee el `ejercicio.yaml` como `deckard`; los ids se buscan en `--banco-deckard`. |
+
+Una página sin actividades queda completa al abrirla; con ejercicios, al marcarlos todos; con
+cuestionarios, informa la nota (promedio ponderado) y aprueba con `--aprobacion` (70 por omisión).
+Lo entregado queda en `cmi.suspend_data`. Si falta una herramienta, la conversión sigue: el
+diagrama queda como YAML y la plantilla de idkfa se usa sin sortear (y sin calificar si su
+respuesta correcta depende del sorteo). `SCORM_TOOLS_DIBU`, `SCORM_TOOLS_IDKFA` y
+`SCORM_TOOLS_VOIGHT` fijan la ruta de cada programa (vacías, lo desactivan).
 
 ## Formato de `scorm.yaml`
 
@@ -221,12 +253,13 @@ internet.
 | `scorm-tools diagram-memory` | Generá un diagrama Mermaid de memoria Stack y Heap (Bishop/Sebastian) para lecciones SCORM. |
 | `scorm-tools from-idkfa` | Convertí una plantilla de tracing C de IDKFA a una lección interactiva SCORM autoevaluable. |
 | `scorm-tools playground` | Generá un módulo SCORM interactivo con compilador C WebAssembly en el navegador. |
+| `scorm-tools from-myst` | Convertí un sitio MyST en un curso SCORM (diagramas dibu, idkfa, deckard y cuestionarios de voight). |
 
 Ayuda de cada comando: `scorm-tools <comando> -h`.
 
 ### Salida JSON
 
-Con `--json`, estos comandos emiten el resultado como JSON por la salida estándar, para usarlo desde scripts, ripley o dredd: `scorm-tools doctor`, `scorm-tools init`, `scorm-tools build`, `scorm-tools validate`, `scorm-tools info`, `scorm-tools check-sequencing`, `scorm-tools check-size`, `scorm-tools moodle-config`, `scorm-tools check-a11y`, `scorm-tools from-deckard`, `scorm-tools from-gift`, `scorm-tools audit-c`, `scorm-tools dredd-sync`, `scorm-tools diagram-memory`, `scorm-tools from-idkfa`, `scorm-tools playground`. El de `doctor --json` lleva `schema_version` y `ok`.
+Con `--json`, estos comandos emiten el resultado como JSON por la salida estándar, para usarlo desde scripts, ripley o dredd: `scorm-tools doctor`, `scorm-tools init`, `scorm-tools build`, `scorm-tools validate`, `scorm-tools info`, `scorm-tools check-sequencing`, `scorm-tools check-size`, `scorm-tools moodle-config`, `scorm-tools check-a11y`, `scorm-tools from-deckard`, `scorm-tools from-gift`, `scorm-tools audit-c`, `scorm-tools dredd-sync`, `scorm-tools diagram-memory`, `scorm-tools from-idkfa`, `scorm-tools playground`, `scorm-tools from-myst`. El de `doctor --json` lleva `schema_version` y `ok`.
 
 ### Códigos de salida
 

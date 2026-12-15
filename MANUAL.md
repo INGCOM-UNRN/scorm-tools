@@ -70,6 +70,7 @@ scorm-tools doctor
 | [`scorm-tools diagram-memory`](#diagrammemory) | Generá un diagrama Mermaid de memoria Stack y Heap (Bishop/Sebastian) para lecciones SCORM. |
 | [`scorm-tools from-idkfa`](#fromidkfa) | Convertí una plantilla de tracing C de IDKFA a una lección interactiva SCORM autoevaluable. |
 | [`scorm-tools playground`](#playground) | Generá un módulo SCORM interactivo con compilador C WebAssembly en el navegador. |
+| [`scorm-tools from-myst`](#frommyst) | Convertí un sitio MyST en un curso SCORM (diagramas dibu, idkfa, deckard y cuestionarios de voight). |
 
 ### `scorm-tools doctor`
 
@@ -393,6 +394,95 @@ Generá un módulo SCORM interactivo con compilador C WebAssembly en el navegado
 #### Ejemplo de Invocación
 ```bash
 scorm-tools playground <target>
+```
+
+### `scorm-tools from-myst`
+
+Convertí un sitio MyST en un curso SCORM: un SCO por página del índice de `myst.yml`, con las
+etiquetas del ecosistema convertidas en diagramas y actividades.
+
+#### Argumentos
+| Argumento | Tipo | Descripción |
+| :--- | :--- | :--- |
+| `sitio` | `Path` | Directorio del sitio MyST (el que tiene `myst.yml`). |
+| `target` | `Path` | Directorio destino del curso SCORM. |
+
+#### Opciones y Banderas
+| Opción / Banderas | Tipo | Por Defecto | Descripción |
+| :--- | :--- | :--- | :--- |
+| `--scorm-version` | `ScormVersion` | `2004-4ed` | Versión SCORM (1.2 o 2004). |
+| `--title`, `-t` | `str` | título de `myst.yml` | Título del curso. |
+| `--aprobacion` | `int` (0-100) | `70` | Nota para aprobar una página con cuestionarios de voight o idkfa. |
+| `--banco-deckard` | `Path` (repetible) | — | Banco donde buscar los ejercicios que `{deckard}` nombra por id. |
+| `--tema-dibu` | `str` | el de dibu (`ink`) | Theme de los diagramas: `ink`, `color`, `high-contrast`, `dark` o un archivo. |
+| `--variantes-idkfa` | `int` | `1` | Variantes que idkfa sortea por plantilla (cada una es una pregunta). |
+| `--build`, `-b` | `bool` | `False` | Compilar automáticamente a archivo .zip. |
+| `--force`, `-f` | `bool` | `False` | Escribir en el directorio aunque ya tenga archivos. |
+| `--json` | `bool` | `False` | Emite el resultado (páginas, actividades, diagramas, avisos) en JSON versionado. |
+
+#### Estructura del curso
+- Cada entrada `file` del `toc` es un SCO; un `title` sin archivo es un grupo. Una página con
+  `children` se vuelve un grupo cuyo primer hijo es la propia página (en SCORM un item con hijos
+  no se lanza). Sin `toc` se toman los `.md` por carpeta, con `index.md`/`README.md` primero.
+- El runtime común (`myst-scorm.js`, `myst-scorm.css`) es un recurso `asset` del que dependen
+  todos los SCO; las imágenes y los SVG de dibu se listan en el recurso de la página que los usa.
+- `mastery_score` va solo en las páginas con algo que calificar.
+
+#### MyST soportado
+Encabezados con ancla, frontmatter (`title`, `subtitle`), `(etiqueta)=`, `[](#etiqueta)`,
+`{ref}`, `{numref}`, `{doc}`, `{download}`, `{math}`, `{abbr}`, `{sub}`, `{sup}`, `{kbd}`,
+matemática con `$`/`$$` (MathJax desde CDN), tablas, notas al pie, listas de definiciones y de
+tareas; directivas de admonición (`note`, `tip`, `warning`…, con `:class: dropdown`), `code`,
+`code-block`, `literalinclude`, `include`, `figure`, `image`, `math`, `table`, `list-table`,
+`iframe`, `dropdown`, `tab-set`/`tab-item`, `card`, `exercise`/`solution`, entre otras.
+`mermaid` se muestra como código. Lo que no tiene equivalente se informa como aviso.
+
+#### Etiquetas del ecosistema
+````markdown
+:::{dibu}
+:caption: Pila después de apilar 3, 7 y 1.
+:label: fig-pila
+type: stack
+values: [3, 7, 1]
+:::
+
+:::{voight} bancos/arreglos.gift
+:titulo: Autoevaluación de arreglos
+:peso: 2
+:::
+
+:::{idkfa} plantillas/forpy.c
+:variantes: 2
+:::
+
+:::{deckard} contar-pares
+:solucion: oculta
+:::
+````
+
+- **dibu**: también los bloques ```` ```estructura ````, ```` ```statics ```` y ```` ```dibu ````
+  (como el plugin dibu-myst). El argumento de `{dibu}` puede ser un `.yaml` relativo a la página.
+  Una lista de bloques se dibuja como varias imágenes en la misma figura.
+- **voight**: el código de los bancos (fullwidth, `·`, `↵`) se restaura en la página. Las
+  preguntas que el cuestionario no sabe corregir (ensayo, emparejamiento, cloze) se informan.
+- **idkfa**: necesita `idkfa`, `voight` y `gcc`. Sin ellos se usa la plantilla tal cual; si su
+  `/*correcta*/` es una expresión que resuelve el sorteo, la actividad registra la respuesta sin
+  calificarla.
+- **deckard**: carpeta del ejercicio, su `ejercicio.yaml` o su id (buscado en `--banco-deckard`).
+  `enunciado.md` y `solucion.c` tienen prioridad sobre los campos del YAML. `protegida` cuenta
+  como `oculta`: un paquete SCORM se descarga entero.
+
+#### Seguimiento en el LMS
+- Sin actividades: `completed` al abrir la página.
+- Ejercicios de deckard: «Marcar como realizado» registra la completitud, nunca una nota.
+- Cuestionarios: `cmi.score.raw`/`scaled` con el promedio ponderado (`:peso:`) de los
+  evaluables y `passed`/`failed` contra `--aprobacion`, cuando todas las actividades están hechas.
+- Lo entregado queda en `cmi.suspend_data` y se muestra al volver a la página.
+
+#### Ejemplo de Invocación
+```bash
+scorm-tools from-myst ./apunte ./scorm-apunte --banco-deckard ../banco --build
+scorm-tools validate ./scorm-apunte.zip --a11y
 ```
 
 ---

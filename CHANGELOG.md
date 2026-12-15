@@ -4,6 +4,20 @@ Todos los cambios notables de este proyecto se documentan en este archivo.
 Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/);
 versiones según [SemVer](https://semver.org/lang/es/).
 
+## [Sin publicar]
+
+### Agregado
+
+- **from-myst**: convertir un sitio MyST en un curso SCORM, un SCO por página del índice, con
+  diagramas de dibu (`{dibu}`, ```` ```estructura ````), ejercicios de deckard (`{deckard}`),
+  tracing de idkfa (`{idkfa}`) y cuestionarios de voight (`{voight}`/`{cuestionario}`)
+- **doctor**: informar dibu, voight, idkfa y gcc como programas opcionales
+
+### Corregido
+
+- **manifest**: los `<file>` de un recurso van antes que sus `<dependency>`, como pide IMS CP
+  (un recurso con dependencias no pasaba la validación XSD)
+
 ## [2027-A.0] - 2026-12-02
 
 ### Agregado
