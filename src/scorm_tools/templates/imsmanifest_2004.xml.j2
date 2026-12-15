@@ -83,11 +83,12 @@
     <resource identifier="{{ resource.identifier }}" type="webcontent"
       {%- if resource.scorm_type == "sco" %} adlcp:scormType="sco"{% else %} adlcp:scormType="asset"{% endif %}
       href="{{ resource.href }}">
-{%- for dep in resource.dependencies %}
-      <dependency identifierref="{{ dep }}"/>
-{%- endfor %}
+{#- IMS CP: los <file> van antes que los <dependency>. #}
 {%- for f in resource.files %}
       <file href="{{ f }}"/>
+{%- endfor %}
+{%- for dep in resource.dependencies %}
+      <dependency identifierref="{{ dep }}"/>
 {%- endfor %}
     </resource>
 {%- endfor %}
