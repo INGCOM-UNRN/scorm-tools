@@ -9,6 +9,8 @@ from typing import Any
 from rich.console import Console
 from rich.table import Table
 
+from .herramientas import binario
+
 
 def ejecutar_diagnostico_doctor(console: Console | None = None) -> bool:
     """Ejecuta la auditoría integral de dependencias y esquemas XSD de scorm-tools."""
@@ -24,6 +26,8 @@ def ejecutar_diagnostico_doctor(console: Console | None = None) -> bool:
         ("lxml", "Parser XML y validador de esquemas XSD", True),
         ("jinja2", "Motor de plantillas para imsmanifest.xml y assets", True),
         ("yaml", "Parser PyYAML para descriptores scorm.yaml", True),
+        ("markdown_it", "Parser Markdown de las páginas MyST (from-myst)", True),
+        ("mdit_py_plugins", "Directivas, roles y matemática de MyST (from-myst)", True),
         ("PIL", "Compresión y optimización de imágenes (WebP)", False),
     ]
 
@@ -67,7 +71,16 @@ def ejecutar_diagnostico_doctor(console: Console | None = None) -> bool:
         except Exception as exc:
             template_results.append({"label": label, "ok": False, "detail": f"Error: {exc}"})
 
-    # 5. Render de tabla Rich
+    # 5. Programas del ecosistema que invoca from-myst (opcionales: sin ellos hay respaldo)
+    programas = [
+        ("dibu", "Diagramas {dibu} y bloques ```estructura (sin él quedan como YAML)"),
+        ("voight", "Bancos {voight} en Moodle XML y parseo GIFT del dueño"),
+        ("idkfa", "Variantes sorteadas de {idkfa} (sin él, la plantilla sin sortear)"),
+        ("gcc", "Lo usa idkfa para verificar cada variante"),
+    ]
+    programa_results = [{"name": n, "desc": d, "path": binario(n)} for n, d in programas]
+
+    # 6. Render de tabla Rich
     tabla = Table(title="🏥 Diagnóstico del Entorno (scorm-tools doctor)", border_style="cyan")
     tabla.add_column("Componente / Recurso", style="bold white")
     tabla.add_column("Estado", justify="center")
@@ -92,6 +105,10 @@ def ejecutar_diagnostico_doctor(console: Console | None = None) -> bool:
     for t in template_results:
         status = "[bold green]✓ OK[/bold green]" if t["ok"] else "[bold red]✗ Faltante[/bold red]"
         tabla.add_row(f"Template: {t['label']}", status, t["detail"], "Generación de manifiesto")
+
+    for prog in programa_results:
+        status = "[bold green]✓ OK[/bold green]" if prog["path"] else "[yellow]○ Opcional[/yellow]"
+        tabla.add_row(f"Programa: {prog['name']}", status, prog["path"] or "No está en el PATH", prog["desc"])
 
     cons.print(tabla)
 
