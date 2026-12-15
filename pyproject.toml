@@ -27,6 +27,7 @@ classifiers = [
 dependencies = [
     "jinja2>=3.1.6",
     "lxml>=5.0.0",
+    "mdit-py-plugins>=0.5.0",
     "pyyaml>=6.0.0",
     "rich>=13.0.0",
     "typer>=0.12.0",
