@@ -50,6 +50,7 @@ from .myst_ecosistema import (
     ubicar_ejercicio,
     visibilidad_solucion,
 )
+from .herramientas import sugerir
 from .myst_sitio import SitioMyst
 
 CARPETA_DIAGRAMAS = "diagramas"
@@ -65,6 +66,14 @@ _CONTENEDORES = {"card", "grid", "grid-item", "grid-item-card", "div", "containe
                  "rubric", "epigraph", "pull-quote", "blockquote", "highlights", "margin",
                  "sidebar", "aside", "tab-set", "tab-item", "tabbed", "exercise", "proof",
                  "theorem", "lemma", "definition", "example", "solution", "dropdown"}
+_ECOSISTEMA = {"dibu", "voight", "cuestionario", "idkfa", "deckard"}
+_OTRAS = {"code", "code-block", "sourcecode", "code-cell", "literalinclude", "include", "figure", "image",
+          "math", "table", "list-table", "iframe", "embed", "mermaid"}
+DIRECTIVAS = _ECOSISTEMA | _OTRAS | set(_ADMONICIONES) | _CONTENEDORES | _SIN_SALIDA
+_ROLES_HTML = {"sub": "sub", "subscript": "sub", "sup": "sup", "superscript": "sup",
+               "kbd": "kbd", "code": "code", "u": "u", "underline": "u", "strike": "s",
+               "del": "del", "emphasis": "em", "strong": "strong", "samp": "samp", "file": "code"}
+ROLES = {"ref", "numref", "eq", "term", "doc", "download", "math", "abbr"} | set(_ROLES_HTML)
 _ETIQUETA = re.compile(r"^\(([^()\s]+)\)=[ \t]*$", re.M)
 _OPCION = re.compile(r"^:([\w\-]+):[ \t]*(.*)$")
 _DIRECTIVA = re.compile(r"^\{([\w:.\-]+)\}[ \t]*(.*)$")
@@ -402,15 +411,13 @@ class ConversorMyst:
             if m_abbr:
                 return f'<abbr title="{html.escape(m_abbr.group(2))}">{html.escape(m_abbr.group(1))}</abbr>'
             return f"<abbr>{html.escape(contenido)}</abbr>"
-        etiquetas = {"sub": "sub", "subscript": "sub", "sup": "sup", "superscript": "sup",
-                     "kbd": "kbd", "code": "code", "u": "u", "underline": "u", "strike": "s",
-                     "del": "del", "emphasis": "em", "strong": "strong", "samp": "samp", "file": "code"}
-        if nombre in etiquetas:
-            tag = etiquetas[nombre]
+        if nombre in _ROLES_HTML:
+            tag = _ROLES_HTML[nombre]
             return f"<{tag}>{html.escape(contenido)}</{tag}>"
         if nombre not in self._roles_avisados:
             self._roles_avisados.add(nombre)
-            self._avisar(estado, f"el rol {{{nombre}}} no tiene equivalente en SCORM: se muestra su texto")
+            pista = sugerir(nombre, ROLES, "{{{}}}")
+            self._avisar(estado, f"el rol {{{nombre}}} no tiene equivalente en SCORM{pista}: se muestra su texto")
         return f'<span class="rol-{html.escape(nombre)}">{html.escape(texto)}</span>'
 
     # -- directivas ----------------------------------------------------------
@@ -512,7 +519,8 @@ class ConversorMyst:
             etiqueta = "aside" if nombre in ("margin", "sidebar", "aside") else "div"
             return f'<{etiqueta} class="{nombre}"{ident}>\n{cabecera}{interior}</{etiqueta}>\n'
 
-        self._avisar(estado, f"la directiva {{{nombre}}} no tiene equivalente en SCORM: se muestra su contenido")
+        pista = sugerir(nombre, DIRECTIVAS, "{{{}}}")
+        self._avisar(estado, f"la directiva {{{nombre}}} no tiene equivalente en SCORM{pista}: se muestra su contenido")
         return f'<div class="directiva-{html.escape(nombre)}"{ident}>\n{self._md(estado, cuerpo)}</div>\n'
 
     def _figura(self, estado: EstadoPagina, nombre: str, argumento: str, opciones: dict[str, str],

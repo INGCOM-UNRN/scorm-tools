@@ -28,7 +28,7 @@ import yaml
 
 from .eco_idkfa import parse_idkfa_template
 from .gift_quiz import parsear_gift
-from .herramientas import binario
+from .herramientas import binario, sugerir
 
 LENGUAJES_DIBU = ("estructura", "statics", "dibu")
 
@@ -242,6 +242,7 @@ def ubicar_ejercicio(referencia: str, base: Path, bancos: list[Path]) -> Path:
         candidata = candidata / "ejercicio.yaml"
     if candidata.is_file():
         return candidata
+    ids: list[str] = []
     for banco in bancos:
         for yml in sorted(banco.rglob("ejercicio.yaml")):
             if yml.parent.name == referencia:
@@ -250,10 +251,14 @@ def ubicar_ejercicio(referencia: str, base: Path, bancos: list[Path]) -> Path:
                 datos = yaml.safe_load(yml.read_text(encoding="utf-8")) or {}
             except (OSError, yaml.YAMLError):
                 continue
-            if isinstance(datos, dict) and str(datos.get("id")) == referencia:
+            ident = str(datos.get("id") or yml.parent.name) if isinstance(datos, dict) else yml.parent.name
+            if ident == referencia:
                 return yml
+            ids.append(ident)
     donde = f" ni en los bancos {', '.join(str(b) for b in bancos)}" if bancos else " (indicá el banco con --banco-deckard)"
-    raise FileNotFoundError(f"no se encontró el ejercicio deckard «{referencia}» junto a la página{donde}")
+    raise FileNotFoundError(
+        f"no se encontró el ejercicio deckard «{referencia}» junto a la página{donde}{sugerir(referencia, ids, '«{}»')}"
+    )
 
 
 def cargar_ejercicio(yml: Path) -> dict[str, Any]:

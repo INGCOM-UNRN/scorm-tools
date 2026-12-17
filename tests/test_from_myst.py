@@ -322,6 +322,23 @@ def test_directiva_desconocida_y_banco_inexistente_se_avisan(tmp_path):
     assert any("no existe el banco no.gift" in a for a in datos["avisos"])
 
 
+def test_un_nombre_mal_escrito_trae_sugerencia(sitio, tmp_path):
+    (sitio / "temas" / "quiz.md").write_text(
+        "# Q\n\n```{voigth} ../bancos/arreglos.gift\n```\n\nVer {reff}`sec-arreglos`.\n\n"
+        "```{deckard} contar-impares\n```\n", encoding="utf-8")
+    datos = _convertir(sitio, tmp_path / "curso", "--banco-deckard", str(sitio / "banco"))
+    avisos = "\n".join(datos["avisos"])
+    assert "{voigth} no tiene equivalente en SCORM (¿quisiste decir {voight}?)" in avisos
+    assert "(¿quisiste decir {ref}?)" in avisos
+    assert "«contar-impares»" in avisos and "(¿quisiste decir «contar-pares»?)" in avisos
+
+
+def test_un_nombre_sin_parecido_no_inventa_sugerencias(tmp_path):
+    raiz = _escribir(tmp_path / "s", {"index.md": "# I\n\n```{zzzz}\nx\n```\n"})
+    aviso = next(a for a in _convertir(raiz, tmp_path / "c")["avisos"] if "{zzzz}" in a)
+    assert "quisiste decir" not in aviso
+
+
 def test_destino_con_archivos_pide_force(sitio, tmp_path):
     destino = tmp_path / "curso"
     destino.mkdir()
