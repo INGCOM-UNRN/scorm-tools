@@ -21,9 +21,11 @@ from .core.ecosystem import (
 )
 from .core.models import ScormVersion
 from .core.packager import build_package
+from .core.validator import validate_package
 
 
 from ._cli_base import _emit_json, app, console, err_console
+from .cmd_curso import _print_report
 
 
 @app.command("from-deckard")
@@ -294,6 +296,12 @@ def cmd_from_myst(
         1, "--variantes-idkfa", min=1, help="Variantes que idkfa sortea por plantilla (cada una es una pregunta).",
     ),
     build: bool = typer.Option(False, "--build", "-b", help="Compilar automáticamente a archivo .zip."),
+    validate: bool = typer.Option(
+        True, "--validate/--no-validate", help="Con --build, validar el paquete (XSD y reglas de Moodle).",
+    ),
+    a11y: bool = typer.Option(
+        False, "--a11y", help="Con --build, revisar también la accesibilidad de las páginas (WCAG 2.1 AA).",
+    ),
     force: bool = typer.Option(
         False, "--force", "-f",
         help="Reemplazar un destino con archivos (si lo generó from-myst, se vacía antes).",
@@ -301,6 +309,8 @@ def cmd_from_myst(
     json_output: bool = typer.Option(False, "--json", help="Emite el resultado en formato JSON versionado."),
 ) -> None:
     """Convertí un sitio MyST en un curso SCORM (diagramas dibu, idkfa, deckard y cuestionarios de voight)."""
+    if a11y and not build:
+        raise typer.BadParameter("--a11y revisa el paquete armado: usalo junto con --build.", param_hint="--a11y")
     avisos: list[str] = []
     try:
         resultado = myst_to_scorm(
@@ -316,20 +326,28 @@ def cmd_from_myst(
         for aviso in avisos:
             err_console.print(f"[yellow]Aviso:[/yellow] {aviso}")
     zip_out = None
+    informe = None
     if build:
         # with_suffix pisaría lo que sigue al último punto (`curso-1.2` → `curso-1.zip`).
         zip_out = target.with_name(target.name + ".zip")
         build_package(target, zip_out)
+        if validate or a11y:
+            informe = validate_package(zip_out, a11y=a11y)
     if json_output:
         _emit_json("from-myst", {
             "directorio": str(target), "titulo": resultado.course.title, "paginas": resultado.paginas,
             "actividades": resultado.actividades, "evaluables": resultado.evaluables,
             "diagramas": resultado.diagramas, "avisos": avisos, "zip": str(zip_out) if zip_out else None,
+            "validacion": informe.to_dict() if informe is not None else None,
         })
-        return
-    console.print(
-        f"[green]Curso SCORM generado en[/green] {target}: {resultado.paginas} páginas, "
-        f"{resultado.actividades} actividades ({resultado.evaluables} evaluables), {resultado.diagramas} diagramas."
-    )
-    if zip_out:
-        console.print(f"[green]Paquete .zip compilado en:[/green] {zip_out}")
+    else:
+        console.print(
+            f"[green]Curso SCORM generado en[/green] {target}: {resultado.paginas} páginas, "
+            f"{resultado.actividades} actividades ({resultado.evaluables} evaluables), {resultado.diagramas} diagramas."
+        )
+        if zip_out:
+            console.print(f"[green]Paquete .zip compilado en:[/green] {zip_out}")
+        if informe is not None:
+            _print_report(informe)
+    if informe is not None and not informe.ok:
+        raise typer.Exit(1)

@@ -162,6 +162,27 @@ def test_el_sitio_queda_un_paquete_valido_y_accesible(sitio, tmp_path, dibu_simu
     assert {"myst-scorm.js", "myst-scorm.css", "img/logo.png", "temas/quiz.html"} <= nombres
 
 
+def test_build_valida_el_paquete_y_a11y_lo_revisa(sitio, tmp_path, dibu_simulado):
+    datos = _convertir(sitio, tmp_path / "curso", "--build", "--a11y")
+    assert datos["validacion"]["ok"] is True
+    # El sitio de prueba tiene un alt genérico («Logo»): es un aviso, no un error.
+    assert [h["regla"] for h in datos["validacion"]["accesibilidad"]] == ["alt-generico"]
+    datos = _convertir(sitio, tmp_path / "otro", "--build", "--no-validate")
+    assert datos["validacion"] is None
+
+
+def test_un_salto_de_encabezado_falla_la_conversion_con_a11y(tmp_path):
+    raiz = _escribir(tmp_path / "s", {"index.md": "# Inicio\n\n### Salto\n"})
+    res = runner.invoke(app, ["from-myst", str(raiz), str(tmp_path / "curso"), "--build", "--a11y", "--json"])
+    assert res.exit_code == 1
+    assert any(h["regla"] == "encabezado-salto" for h in json.loads(res.output)["validacion"]["accesibilidad"])
+
+
+def test_a11y_sin_build_es_un_error_de_uso(sitio, tmp_path):
+    res = runner.invoke(app, ["from-myst", str(sitio), str(tmp_path / "curso"), "--a11y"])
+    assert res.exit_code == 2
+
+
 def test_el_manifiesto_lista_los_archivos_antes_que_las_dependencias(sitio, tmp_path):
     destino = tmp_path / "curso"
     _convertir(sitio, destino, "--build", "--scorm-version", "1.2")
