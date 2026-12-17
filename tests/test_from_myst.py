@@ -309,6 +309,32 @@ def test_destino_con_archivos_pide_force(sitio, tmp_path):
     assert res.exit_code == 1 and "--force" in res.output
 
 
+def test_force_vacia_un_destino_que_genero_from_myst(sitio, tmp_path):
+    destino = tmp_path / "curso"
+    _convertir(sitio, destino)
+    (destino / "temas" / "vieja.html").write_text("de una conversión anterior", encoding="utf-8")
+    datos = _convertir(sitio, destino, "--force", "--build")
+    assert not (destino / "temas" / "vieja.html").exists()
+    assert not any("no lo generó from-myst" in a for a in datos["avisos"])
+    with zipfile.ZipFile(datos["zip"]) as zf:
+        assert ".from-myst" not in zf.namelist() and "temas/vieja.html" not in zf.namelist()
+
+
+def test_force_no_borra_un_destino_ajeno(sitio, tmp_path):
+    destino = tmp_path / "curso"
+    destino.mkdir()
+    (destino / "mio.txt").write_text("no tocar", encoding="utf-8")
+    datos = _convertir(sitio, destino, "--force")
+    assert (destino / "mio.txt").read_text(encoding="utf-8") == "no tocar"
+    assert any("no lo generó from-myst" in a for a in datos["avisos"])
+
+
+def test_el_destino_no_puede_contener_al_sitio(sitio):
+    res = runner.invoke(app, ["from-myst", str(sitio), str(sitio.parent), "--force"], env={"COLUMNS": "300"})
+    assert res.exit_code == 1 and "no puede ser el sitio" in res.output
+    assert (sitio / "myst.yml").is_file()
+
+
 def test_un_sitio_que_no_existe_es_un_error_de_uso(tmp_path):
     res = runner.invoke(app, ["from-myst", str(tmp_path / "no_existe"), str(tmp_path / "c")], env={"COLUMNS": "200"})
     assert res.exit_code == 2 and "no_existe" in res.output

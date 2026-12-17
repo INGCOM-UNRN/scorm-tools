@@ -19,6 +19,9 @@ from .myst_sitio import PaginaMyst, SitioMyst, cargar_sitio, leer_frontmatter
 RECURSO_COMUN = "RES-MYST-COMUN"
 ARCHIVOS_COMUNES = ("myst-scorm.js", "myst-scorm.css")
 MATHJAX = "https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-chtml.js"
+# Marca que deja from-myst en el destino: con ella, --force sabe que puede vaciarlo.
+# Empieza con punto, así que build no la empaqueta.
+MARCA_DESTINO = ".from-myst"
 
 
 @dataclass
@@ -78,6 +81,31 @@ def _pagina_html(sitio: SitioMyst, titulo: str, migas: list[str], cuerpo: str, e
 """
 
 
+def preparar_destino(target_dir: Path, sitio_dir: Path, forzar: bool) -> str | None:
+    """Deja el destino listo para escribir; devuelve un aviso si quedan archivos de antes.
+
+    Un destino que generó from-myst (tiene la marca) se vacía con `forzar`: si no, los archivos de
+    una conversión anterior que ya no corresponden terminarían en el .zip. Uno ajeno nunca se
+    vacía: se escribe encima y se avisa.
+    """
+    destino, sitio = target_dir.resolve(), sitio_dir.resolve()
+    if destino == sitio or destino in sitio.parents:
+        raise ValueError(f"el destino {target_dir} no puede ser el sitio ni una carpeta que lo contenga")
+    if not destino.is_dir() or not any(destino.iterdir()):
+        return None
+    if not forzar:
+        raise FileExistsError(f"{target_dir} ya tiene archivos; usá --force para reemplazarlos")
+    if not (destino / MARCA_DESTINO).is_file():
+        return (f"{target_dir} no lo generó from-myst: se escribe encima sin borrar nada, y lo que "
+                "sobre de antes entra en el .zip")
+    for hijo in destino.iterdir():
+        if hijo.is_dir() and not hijo.is_symlink():
+            shutil.rmtree(hijo)
+        else:
+            hijo.unlink()
+    return None
+
+
 def _item_a_dict(item: Item) -> dict[str, Any]:
     datos: dict[str, Any] = {"identifier": item.identifier, "title": item.title}
     if item.resource_identifier:
@@ -117,12 +145,14 @@ def myst_to_scorm(
     tema_dibu: str | None = None,
     variantes_idkfa: int = 1,
     avisos: list[str] | None = None,
+    forzar: bool = False,
 ) -> ResultadoMyst:
     """Convierte un sitio MyST en un curso SCORM: un SCO por página del índice de `myst.yml`.
 
     Las páginas con actividades evaluables (`{voight}`, `{idkfa}`) informan la nota y el
     aprobado según `aprobacion`; las de ejercicios (`{deckard}`), la completitud; las demás
     quedan completas al abrirlas. Los diagramas `{dibu}` se dibujan como SVG dentro del paquete.
+    Un destino con archivos requiere `forzar` (ver `preparar_destino`).
     """
     if avisos is None:
         avisos = []
@@ -144,7 +174,13 @@ def myst_to_scorm(
 
     recorrer(sitio.indice, [])
 
+    aviso_destino = preparar_destino(target_dir, sitio.raiz, forzar)
+    if aviso_destino:
+        avisos.append(aviso_destino)
     target_dir.mkdir(parents=True, exist_ok=True)
+    (target_dir / MARCA_DESTINO).write_text(
+        f"Curso generado por scorm-tools from-myst desde {sitio.raiz}.\n"
+        "Con --force se vacía esta carpeta antes de volver a generarlo.\n", encoding="utf-8")
     svgs = conversor.lote_dibu.dibujar()
     dibujados = 0
     for clave, svg in svgs.items():

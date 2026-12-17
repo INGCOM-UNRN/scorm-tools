@@ -294,18 +294,19 @@ def cmd_from_myst(
         1, "--variantes-idkfa", min=1, help="Variantes que idkfa sortea por plantilla (cada una es una pregunta).",
     ),
     build: bool = typer.Option(False, "--build", "-b", help="Compilar automáticamente a archivo .zip."),
-    force: bool = typer.Option(False, "--force", "-f", help="Escribir en el directorio aunque ya tenga archivos."),
+    force: bool = typer.Option(
+        False, "--force", "-f",
+        help="Reemplazar un destino con archivos (si lo generó from-myst, se vacía antes).",
+    ),
     json_output: bool = typer.Option(False, "--json", help="Emite el resultado en formato JSON versionado."),
 ) -> None:
     """Convertí un sitio MyST en un curso SCORM (diagramas dibu, idkfa, deckard y cuestionarios de voight)."""
-    if target.is_dir() and any(target.iterdir()) and not force:
-        err_console.print(f"[red]Error:[/red] {target} ya tiene archivos; usá --force para escribir igual.")
-        raise typer.Exit(1)
     avisos: list[str] = []
     try:
         resultado = myst_to_scorm(
             sitio, target, version=version, titulo=title, aprobacion=aprobacion,
             bancos_deckard=banco_deckard, tema_dibu=tema_dibu, variantes_idkfa=variantes_idkfa, avisos=avisos,
+            forzar=force,
         )
     except (OSError, ValueError) as exc:
         err_console.print(f"[red]Error al convertir el sitio MyST:[/red] {exc}")
