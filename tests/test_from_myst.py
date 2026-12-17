@@ -648,3 +648,22 @@ def test_intentos_mostrar_correctas_y_umbral_en_el_navegador(sitio, tmp_path):
     # 75 no llega al umbral propio de 90 (con la aprobación de la página, 70, aprobaba).
     assert salida["nota"] == "75" and salida["estado2"] == "failed"
     assert salida["intentos"] == 2  # el tercer envío no cuenta
+
+
+def test_from_myst_deja_los_ajustes_de_moodle_fuera_del_zip(sitio, tmp_path):
+    destino = tmp_path / "curso"
+    datos = _convertir(sitio, destino, "--build")
+    ajustes = json.loads(Path(datos["moodle"]).read_text(encoding="utf-8"))["activity_settings"]
+    # Hay cuestionarios: promedio de las páginas con nota, sobre 100, con nota mínima para finalizar.
+    assert (ajustes["grademethod"], ajustes["maxgrade"], ajustes["completionscorerequired"]) == (2, 100, 70)
+    assert (ajustes["hidetoc"], ajustes["nav"], ajustes["maxattempt"]) == (0, 1, 0)
+    with zipfile.ZipFile(datos["zip"]) as zf:
+        assert "moodle_settings.json" not in zf.namelist()
+
+
+def test_sin_cuestionarios_moodle_cuenta_las_paginas_completas(tmp_path):
+    raiz = _escribir(tmp_path / "s", {"a.md": "# A\n", "b.md": "# B\n"})
+    datos = _convertir(raiz, tmp_path / "c")
+    ajustes = json.loads(Path(datos["moodle"]).read_text(encoding="utf-8"))["activity_settings"]
+    assert (ajustes["grademethod"], ajustes["maxgrade"]) == (0, 2)
+    assert "completionscorerequired" not in ajustes

@@ -13,7 +13,8 @@ from .models import Course
 from .moodle import inject_completed_on_view, inject_iframe_resizer
 from .optimizer import minify_assets
 
-_EXCLUDED_NAMES = {COURSE_DESCRIPTOR_NAME, "imsmanifest.xml", ".git", "__pycache__"}
+# moodle_settings.json (moodle-config, from-myst) son ajustes para el docente, no contenido del paquete.
+_EXCLUDED_NAMES = {COURSE_DESCRIPTOR_NAME, "imsmanifest.xml", "moodle_settings.json", ".git", "__pycache__"}
 
 
 def _iter_content_files(source_dir: Path):

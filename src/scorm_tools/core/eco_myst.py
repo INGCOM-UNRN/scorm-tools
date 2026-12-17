@@ -12,6 +12,7 @@ from typing import Any
 
 import yaml
 
+from .moodle import generate_moodle_settings
 from .models import Course, Item, Organization, Resource, ScormVersion
 from .myst_ecosistema import Cache
 from .myst_render import CARPETA_DIAGRAMAS, ConversorMyst, EstadoPagina, slug
@@ -37,6 +38,7 @@ class ResultadoMyst:
     diagramas: int
     # Lo que conviene saber pero no es un problema del sitio (no cuenta para --estricto).
     notas: list[str]
+    moodle: dict[str, Any]
 
 
 def _ident(texto: str, usados: set[str], prefijo: str) -> str:
@@ -85,6 +87,52 @@ def _pagina_html(sitio: SitioMyst, titulo: str, migas: list[str], cuerpo: str, e
 </body>
 </html>
 """
+
+
+ARCHIVO_MOODLE = "moodle_settings.json"
+
+
+def ajustes_moodle(course: Course, scos: int, evaluables: int, umbrales_propios: bool,
+                   aprobacion: int) -> dict[str, Any]:
+    """Configuración recomendada de la actividad SCORM de Moodle para un curso de from-myst.
+
+    Valores de mod/scorm: grademethod 0=objetos de aprendizaje (SCO completos), 2=promedio de
+    los SCO con nota; hidetoc 0=índice al costado; nav 1=botones bajo el contenido; skipview
+    2=entrar directo; completionstatusrequired 4=completado.
+    """
+    ajustes = generate_moodle_settings(course, grademethod=2 if evaluables else 0, maxattempt=0)
+    actividad = ajustes["activity_settings"]
+    actividad.update({
+        "maxgrade": 100 if evaluables else scos,
+        "whatgrade": 0,
+        "forcenewattempt": 0,
+        "lastattemptlock": 0,
+        "skipview": 2,
+        "hidetoc": 0 if scos > 1 else 3,
+        "nav": 1 if scos > 1 else 0,
+        "displayattemptstatus": 1,
+        "completionstatusrequired": 4,
+        "completionstatusallscos": 1,
+    })
+    recomendaciones = []
+    if evaluables:
+        recomendaciones.append(
+            "Calificación: «Calificación promedio» promedia solo las páginas con cuestionarios; las demás "
+            "cuentan para completar la actividad, no para la nota.")
+        if not umbrales_propios:
+            actividad["completionscorerequired"] = aprobacion
+            recomendaciones.append(f"Finalización: además de completar todo, nota mínima de {aprobacion}.")
+    else:
+        recomendaciones.append(
+            "Calificación: «Objetos de aprendizaje» cuenta las páginas completadas (no hay cuestionarios).")
+    recomendaciones += [
+        "Intentos ilimitados: el progreso y lo entregado quedan en el intento (cmi.suspend_data), así que "
+        "no hace falta forzar intentos nuevos.",
+        "Mostrar la estructura del curso al costado para navegar entre páginas." if scos > 1
+        else "Un solo SCO: la navegación está dentro del paquete, ocultá la estructura del curso.",
+    ]
+    ajustes["recommendations"] = recomendaciones
+    return ajustes
 
 
 def preparar_destino(target_dir: Path, sitio_dir: Path, forzar: bool) -> str | None:
@@ -311,5 +359,11 @@ def myst_to_scorm(
     (target_dir / "scorm.yaml").write_text(
         yaml.dump(_course_a_dict(course), sort_keys=False, allow_unicode=True), encoding="utf-8"
     )
+    moodle = ajustes_moodle(
+        course, scos=len(renderizadas), evaluables=total_evaluables,
+        umbrales_propios=any("aprobacion" in a.ajustes for *_, e in renderizadas for a in e.actividades),
+        aprobacion=aprobacion,
+    )
+    (target_dir / ARCHIVO_MOODLE).write_text(json.dumps(moodle, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     return ResultadoMyst(course=course, paginas=len(renderizadas), actividades=total_actividades,
-                         evaluables=total_evaluables, diagramas=dibujados, notas=notas)
+                         evaluables=total_evaluables, diagramas=dibujados, notas=notas, moodle=moodle)

@@ -355,6 +355,7 @@ def cmd_from_myst(
             "directorio": str(target), "titulo": resultado.course.title, "paginas": resultado.paginas,
             "actividades": resultado.actividades, "evaluables": resultado.evaluables,
             "diagramas": resultado.diagramas, "avisos": avisos, "notas": resultado.notas,
+            "moodle": str(target / "moodle_settings.json"),
             "zip": str(zip_out) if zip_out else None,
             "validacion": informe.to_dict() if informe is not None else None,
         })
@@ -363,6 +364,7 @@ def cmd_from_myst(
             f"[green]Curso SCORM generado en[/green] {target}: {resultado.paginas} páginas, "
             f"{resultado.actividades} actividades ({resultado.evaluables} evaluables), {resultado.diagramas} diagramas."
         )
+        console.print(f"Ajustes recomendados para la actividad de Moodle: {target / 'moodle_settings.json'}")
         if zip_out:
             console.print(f"[green]Paquete .zip compilado en:[/green] {zip_out}")
         if informe is not None:
