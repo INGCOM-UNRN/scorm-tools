@@ -90,6 +90,52 @@ def _pagina_html(sitio: SitioMyst, titulo: str, migas: list[str], cuerpo: str, e
 
 
 ARCHIVO_MOODLE = "moodle_settings.json"
+CONTENEDOR = "myst-curso.html"
+SCRIPT_CONTENEDOR = "myst-curso.js"
+
+
+def _indice_html(nodos: list[PaginaMyst], ruta_de: dict[Path, str]) -> str:
+    """Lista anidada del índice para el contenedor; un grupo sin página es solo un título."""
+    partes = ["<ul>"]
+    for nodo in nodos:
+        partes.append("<li>")
+        ruta = ruta_de.get(nodo.archivo) if nodo.archivo else None
+        if ruta:
+            partes.append(f'<a href="{html.escape(ruta)}" target="contenido" data-ruta="{html.escape(ruta)}">'
+                          f'{html.escape(nodo.titulo)}<span class="estado"></span></a>')
+        else:
+            partes.append(f'<span class="grupo">{html.escape(nodo.titulo)}</span>')
+        if nodo.hijos:
+            partes.append(_indice_html(nodo.hijos, ruta_de))
+        partes.append("</li>")
+    partes.append("</ul>")
+    return "".join(partes)
+
+
+def _contenedor_html(sitio: SitioMyst, paginas: list[dict[str, Any]], indice: str) -> str:
+    datos = json.dumps({"titulo": sitio.titulo, "paginas": paginas}, ensure_ascii=False).replace("</", "<\\/")
+    return f"""<!DOCTYPE html>
+<html lang="{html.escape(sitio.idioma)}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{html.escape(sitio.titulo)}</title>
+<link rel="stylesheet" href="myst-scorm.css">
+</head>
+<body class="curso">
+<header class="sitio"><button type="button" id="ver-indice" class="btn" aria-controls="indice" aria-expanded="false">Índice</button><p class="sitio-titulo">{html.escape(sitio.titulo)}</p></header>
+<div class="curso-cuerpo">
+<nav class="indice oculto" id="indice" aria-label="Índice del curso">{indice}</nav>
+<main class="curso-pagina">
+<iframe id="marco" name="contenido" title="Página del curso"></iframe>
+<div class="curso-pasos"><button type="button" class="btn" id="anterior">← Anterior</button><button type="button" class="btn" id="siguiente">Siguiente →</button></div>
+</main>
+</div>
+<script type="application/json" id="scorm-curso">{datos}</script>
+<script src="{SCRIPT_CONTENEDOR}"></script>
+</body>
+</html>
+"""
 
 
 def ajustes_moodle(course: Course, scos: int, evaluables: int, umbrales_propios: bool,
@@ -133,6 +179,46 @@ def ajustes_moodle(course: Course, scos: int, evaluables: int, umbrales_propios:
     ]
     ajustes["recommendations"] = recomendaciones
     return ajustes
+
+
+def _un_sco(sitio: SitioMyst, target_dir: Path, version: ScormVersion,
+            renderizadas: list[tuple[PaginaMyst, list[str], str, EstadoPagina]], recursos: list[Resource],
+            notas: list[str], aprobacion: int, actividades: int, evaluables: int, diagramas: int) -> ResultadoMyst:
+    """Arma el curso como un único SCO: el contenedor y, como archivos suyos, todas las páginas."""
+    ruta_de = {e.archivo: e.salida for *_, e in renderizadas}
+    paginas = [{"ruta": e.salida, "titulo": nodo.titulo, "evaluable": any(a.evaluable for a in e.actividades)}
+               for nodo, _, _, e in renderizadas]
+    (target_dir / CONTENEDOR).write_text(_contenedor_html(sitio, paginas, _indice_html(sitio.indice, ruta_de)),
+                                         encoding="utf-8")
+    activos = resources.files("scorm_tools.myst_assets")
+    (target_dir / SCRIPT_CONTENEDOR).write_text(activos.joinpath(SCRIPT_CONTENEDOR).read_text(encoding="utf-8"),
+                                                encoding="utf-8")
+    archivos = [CONTENEDOR, SCRIPT_CONTENEDOR]
+    for *_, e in renderizadas:
+        archivos += [e.salida] + sorted(e.recursos - set(archivos))
+    # Las páginas dejan de ser SCO propios: quedan como archivos del curso.
+    recursos = [r for r in recursos if r.identifier == RECURSO_COMUN]
+    recursos.append(Resource(identifier="RES-CURSO", href=CONTENEDOR, files=list(dict.fromkeys(archivos)),
+                             scorm_type="sco", dependencies=[RECURSO_COMUN]))
+    if version == ScormVersion.SCORM_12:
+        notas.append("con --un-sco y SCORM 1.2, cmi.suspend_data guarda hasta 4096 caracteres: en un curso "
+                     "con muchas actividades, conviene SCORM 2004")
+    cid = slug(sitio.titulo).upper() or "MYST"
+    item = Item(identifier="ITEM-CURSO", title=sitio.titulo, resource_identifier="RES-CURSO")
+    course = Course(
+        identifier=f"COURSE-{cid}", title=sitio.titulo, version=version,
+        organizations=[Organization(identifier=f"ORG-{cid}", title=sitio.titulo, items=[item])],
+        resources=recursos,
+        description=f"Curso SCORM generado a partir del sitio MyST '{sitio.titulo}' (un solo SCO).",
+    )
+    (target_dir / "scorm.yaml").write_text(
+        yaml.dump(_course_a_dict(course), sort_keys=False, allow_unicode=True), encoding="utf-8"
+    )
+    # La nota del SCO ya es el promedio de las páginas: en Moodle, «calificación más alta» de un solo SCO.
+    moodle = ajustes_moodle(course, scos=1, evaluables=evaluables, umbrales_propios=False, aprobacion=aprobacion)
+    (target_dir / ARCHIVO_MOODLE).write_text(json.dumps(moodle, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    return ResultadoMyst(course=course, paginas=len(renderizadas), actividades=actividades,
+                         evaluables=evaluables, diagramas=diagramas, notas=notas, moodle=moodle)
 
 
 def preparar_destino(target_dir: Path, sitio_dir: Path, forzar: bool) -> str | None:
@@ -203,6 +289,7 @@ def myst_to_scorm(
     cache_dir: Path | None = None,
     usar_cache: bool = True,
     resortear: bool = False,
+    un_sco: bool | None = None,
 ) -> ResultadoMyst:
     """Convierte un sitio MyST en un curso SCORM: un SCO por página del índice de `myst.yml`.
 
@@ -211,7 +298,9 @@ def myst_to_scorm(
     quedan completas al abrirlas. Los diagramas `{dibu}` se dibujan como SVG dentro del paquete.
     Un destino con archivos requiere `forzar` (ver `preparar_destino`). Las variantes de idkfa y
     los SVG de dibu se guardan en `cache_dir` (por omisión `<sitio>/_build/scorm-tools`) y se
-    reusan en la próxima conversión; `resortear` vuelve a sortear las de idkfa.
+    reusan en la próxima conversión; `resortear` vuelve a sortear las de idkfa. Con `un_sco`, el
+    sitio entero es un único SCO: `myst-curso.html` muestra el índice y suma lo que informa cada
+    página.
 
     Lo que no se pasa (None) se toma de `myst-scorm.yml` y, si tampoco está ahí, del valor por
     omisión. Los bancos de deckard de ambos lados se suman.
@@ -227,6 +316,7 @@ def myst_to_scorm(
         raise ValueError("la nota de aprobación va de 0 a 100")
     variantes_idkfa = variantes_idkfa or config.variantes_idkfa or 1
     tema_dibu = tema_dibu or config.tema_dibu
+    un_sco = un_sco if un_sco is not None else bool(config.un_sco)
     bancos_deckard = list(bancos_deckard or []) + config.bancos_deckard
     if titulo or config.titulo:
         sitio.titulo = titulo or config.titulo or sitio.titulo
@@ -317,6 +407,10 @@ def myst_to_scorm(
     activos = resources.files("scorm_tools.myst_assets")
     for nombre in ARCHIVOS_COMUNES:
         (target_dir / nombre).write_text(activos.joinpath(nombre).read_text(encoding="utf-8"), encoding="utf-8")
+
+    if un_sco:
+        return _un_sco(sitio, target_dir, version, renderizadas, recursos, notas, aprobacion,
+                       total_actividades, total_evaluables, dibujados)
 
     # Con un umbral propio en alguna actividad, aprueba el SCO (success_status), no el LMS por la
     # medida: en SCORM 2004 el objetivo con satisfiedByMeasure pisaría lo que informa la página.

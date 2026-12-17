@@ -603,8 +603,15 @@ def _en_chrome(pagina: Path, guion: str) -> dict:
                         "JSON.stringify(window.SALIDA).replace(/</g, '&lt;') + '</pre>');</script></body>")
     prueba = pagina.with_name("prueba-" + pagina.name)
     prueba.write_text(html, encoding="utf-8")
-    dom = subprocess.run([CHROME, "--headless=new", "--disable-gpu", "--no-sandbox", "--dump-dom", prueba.as_uri()],
-                         capture_output=True, text=True, timeout=60).stdout
+    return _salida_chrome(prueba)
+
+
+def _salida_chrome(pagina: Path) -> dict:
+    """Abre la página en Chrome sin ventana y devuelve el JSON que dejó en <pre id="SALIDA">."""
+    import subprocess
+    dom = subprocess.run([CHROME, "--headless=new", "--disable-gpu", "--no-sandbox", "--allow-file-access-from-files",
+                          "--virtual-time-budget=20000", "--dump-dom", pagina.as_uri()],
+                         capture_output=True, text=True, timeout=90).stdout
     # La última: la primera es el texto del propio guion.
     encontradas = re.findall(r'<pre id="SALIDA">(.*?)</pre>', dom, re.S)
     assert encontradas, dom[-2000:]
@@ -667,3 +674,101 @@ def test_sin_cuestionarios_moodle_cuenta_las_paginas_completas(tmp_path):
     ajustes = json.loads(Path(datos["moodle"]).read_text(encoding="utf-8"))["activity_settings"]
     assert (ajustes["grademethod"], ajustes["maxgrade"]) == (0, 2)
     assert "completionscorerequired" not in ajustes
+
+
+def test_un_sco_arma_un_solo_sco_con_todas_las_paginas(sitio, tmp_path):
+    destino = tmp_path / "curso"
+    datos = _convertir(sitio, destino, "--un-sco", "--build")
+    assert datos["validacion"]["ok"]
+    curso = yaml.safe_load((destino / "scorm.yaml").read_text(encoding="utf-8"))
+    (item,) = curso["organizations"][0]["items"]
+    assert "mastery_score" not in item
+    scos = [r for r in curso["resources"] if r.get("type") == "sco"]
+    assert [r["href"] for r in scos] == ["myst-curso.html"]
+    assert {"index.html", "temas/quiz.html", "myst-curso.js"} <= set(scos[0]["files"])
+    contenedor = (destino / "myst-curso.html").read_text(encoding="utf-8")
+    assert 'data-ruta="temas/quiz.html"' in contenedor and '<span class="grupo">Evaluación</span>' in contenedor
+    # Las páginas no cambian: se pueden abrir solas.
+    assert _config_pagina(destino / "temas" / "quiz.html")["actividades"]
+    ajustes = json.loads(Path(datos["moodle"]).read_text(encoding="utf-8"))["activity_settings"]
+    assert (ajustes["hidetoc"], ajustes["nav"]) == (3, 0)
+
+
+def test_un_sco_desde_myst_scorm_yml_y_aviso_en_scorm_12(sitio, tmp_path):
+    (sitio / "myst-scorm.yml").write_text("un_sco: true\nversion: '1.2'\n", encoding="utf-8")
+    datos = _convertir(sitio, tmp_path / "c1")
+    assert (tmp_path / "c1" / "myst-curso.html").is_file()
+    assert any("4096" in n for n in datos["notas"])
+    _convertir(sitio, tmp_path / "c2", "--un-sco-por-pagina")
+    assert not (tmp_path / "c2" / "myst-curso.html").exists()
+
+
+@pytest.mark.skipif(not CHROME, reason="requiere Chrome o Chromium")
+def test_un_sco_suma_las_paginas_y_retoma_en_el_navegador(sitio, tmp_path):
+    (sitio / "temas" / "quiz.md").write_text("# Q\n\n:::{voight} ../bancos/arreglos.gift\n:::\n", encoding="utf-8")
+    destino = tmp_path / "curso"
+    _convertir(sitio, destino, "--un-sco")
+    (destino / "lms.html").write_text(API_SIMULADA + r"""
+<iframe id="lms" src="myst-curso.html"></iframe>
+<script>
+var SALIDA = {};
+function curso() { return document.getElementById("lms").contentWindow; }
+function pagina() { return curso().document.getElementById("marco").contentWindow; }
+function fin() {
+  document.body.insertAdjacentHTML("beforeend", '<pre id="SALIDA">' +
+    JSON.stringify(SALIDA).replace(/</g, "&lt;") + "</pre>");
+}
+function esperar(cond, luego) {
+  var n = 0;
+  (function paso() {
+    var ok = false;
+    try { ok = cond(); } catch (e) { ok = false; }
+    if (ok) return luego();
+    if (++n > 400) { SALIDA.error = "se agotó la espera de " + String(cond).slice(14, 90) +
+      " (location=" + DATA["cmi.location"] + ", marco=" + (function () { try { return pagina().location.href; } catch (e) { return e; } })() + ")"; return fin(); }
+    setTimeout(paso, 25);
+  })();
+}
+esperar(function () { return DATA["cmi.location"] === "index.html" && DATA["cmi.progress_measure"]; }, function () {
+  SALIDA.progreso = DATA["cmi.progress_measure"];
+  SALIDA.anteriorInicio = curso().document.getElementById("anterior").disabled;
+  curso().document.querySelector('a[data-ruta="temas/quiz.html"]').click();
+  esperar(function () {
+    return DATA["cmi.location"] === "temas/quiz.html" && pagina().document.querySelector("#act-1 form");
+  }, function () {
+    var d = pagina().document;
+    function caja(i) { return d.querySelector('.pregunta[data-pregunta="' + i + '"]'); }
+    caja(0).querySelector('input[value="0"]').checked = true;
+    caja(1).querySelector('input[value="false"]').checked = true;
+    caja(2).querySelector("input").value = "sizeof";
+    caja(3).querySelector("input").value = "16";
+    d.querySelector("#act-1 form").requestSubmit();
+    SALIDA.nota = DATA["cmi.score.raw"];
+    SALIDA.exito = DATA["cmi.success_status"];
+    SALIDA.completo = DATA["cmi.completion_status"];
+    SALIDA.progresoQuiz = DATA["cmi.progress_measure"];
+    SALIDA.siguienteAlFinal = curso().document.getElementById("siguiente").disabled;
+    curso().document.getElementById("anterior").click();
+    esperar(function () { return DATA["cmi.location"] === "temas/practica.html"; }, function () {
+      // Se vuelve a abrir el curso: retoma en la última página y recuerda lo entregado.
+      document.getElementById("lms").src = "myst-curso.html?otra-vez";
+      esperar(function () {
+        return curso().location.search && pagina().location.href.indexOf("practica.html") > 0 &&
+               curso().document.querySelector('a[data-ruta="temas/quiz.html"].completa');
+      }, function () {
+        SALIDA.retoma = true;
+        SALIDA.lms = JSON.parse(DATA["cmi.suspend_data"]);
+        fin();
+      });
+    });
+  });
+});
+</script>
+""", encoding="utf-8")
+    salida = _salida_chrome(destino / "lms.html")
+    assert "error" not in salida, json.dumps(salida)
+    assert salida["progreso"] == "0.25" and salida["anteriorInicio"] is True
+    assert (salida["nota"], salida["exito"], salida["completo"]) == ("100", "passed", "incomplete")
+    assert salida["progresoQuiz"] == "0.50" and salida["siguienteAlFinal"] is True
+    assert salida["retoma"] and salida["lms"]["u"] == "temas/practica.html"
+    assert salida["lms"]["p"]["temas/quiz.html"]["ok"] == 1

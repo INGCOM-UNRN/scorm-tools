@@ -296,6 +296,10 @@ def cmd_from_myst(
         None, "--variantes-idkfa", min=1, show_default=False,
         help="Variantes que idkfa sortea por plantilla, cada una es una pregunta (por omisión 1).",
     ),
+    un_sco: Optional[bool] = typer.Option(
+        None, "--un-sco/--un-sco-por-pagina", show_default=False,
+        help="Todo el sitio en un único SCO, con el índice al costado (por omisión, un SCO por página).",
+    ),
     build: bool = typer.Option(False, "--build", "-b", help="Compilar automáticamente a archivo .zip."),
     validate: bool = typer.Option(
         True, "--validate/--no-validate", help="Con --build, validar el paquete (XSD y reglas de Moodle).",
@@ -331,7 +335,7 @@ def cmd_from_myst(
         resultado = myst_to_scorm(
             sitio, target, version=version, titulo=title, aprobacion=aprobacion,
             bancos_deckard=banco_deckard, tema_dibu=tema_dibu, variantes_idkfa=variantes_idkfa, avisos=avisos,
-            forzar=force, cache_dir=cache, usar_cache=not sin_cache, resortear=resortear,
+            forzar=force, cache_dir=cache, usar_cache=not sin_cache, resortear=resortear, un_sco=un_sco,
         )
     except (OSError, ValueError) as exc:
         err_console.print(f"[red]Error al convertir el sitio MyST:[/red] {exc}")

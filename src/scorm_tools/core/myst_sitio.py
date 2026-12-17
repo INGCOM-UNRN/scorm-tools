@@ -19,7 +19,8 @@ ARCHIVO_CONFIG = "myst.yml"
 # La configuración de from-myst va aparte: mystmd avisa «extra key ignored» por cualquier clave
 # que no conoce, en la raíz de myst.yml y dentro de `project`.
 ARCHIVO_SCORM = "myst-scorm.yml"
-_CLAVES_SCORM = ("version", "titulo", "aprobacion", "banco_deckard", "tema_dibu", "variantes_idkfa", "cache")
+_CLAVES_SCORM = ("version", "titulo", "aprobacion", "banco_deckard", "tema_dibu", "variantes_idkfa", "cache",
+                 "un_sco")
 _VERSIONES = ("1.2", "2004-3ed", "2004-4ed")
 _PRESETS_DIBU = ("ink", "color", "high-contrast", "dark")
 _IGNORADOS = {"_build", "node_modules", "__pycache__", "site-packages"}
@@ -71,6 +72,7 @@ class ConfigScorm:
     tema_dibu: str | None = None
     variantes_idkfa: int | None = None
     cache: Path | None = None
+    un_sco: bool | None = None
 
 
 def _entero(datos: dict[str, Any], clave: str, minimo: int, maximo: int | None = None) -> int | None:
@@ -116,6 +118,10 @@ def cargar_config_scorm(raiz: Path, avisos: list[str]) -> ConfigScorm:
         tema = str(datos["tema_dibu"])
         # Un theme en archivo se resuelve contra el sitio (dibu lo buscaría en el directorio actual).
         config.tema_dibu = tema if tema in _PRESETS_DIBU else str((raiz / tema).resolve())
+    if datos.get("un_sco") is not None:
+        if not isinstance(datos["un_sco"], bool):
+            raise ValueError(f"{ARCHIVO_SCORM}: `un_sco` es true o false (dice {datos['un_sco']!r})")
+        config.un_sco = datos["un_sco"]
     if datos.get("cache") is not None:
         config.cache = (raiz / str(datos["cache"])).resolve()
     return config
