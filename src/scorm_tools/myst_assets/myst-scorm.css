@@ -136,3 +136,8 @@ nav.indice .estado { position: absolute; width: 1px; height: 1px; overflow: hidd
   nav.indice.oculto { display: none; }
 }
 @media (min-width: 48.01rem) { #ver-indice { display: none; } }
+
+/* {mermaid}: mermaid.js reemplaza el código por el dibujo; el código queda en el <details>. */
+.mermaid-figura { margin: 1.5rem 0; }
+.mermaid-figura pre.mermaid { background: none; border: 0; padding: 0; text-align: center; }
+.mermaid-fuente { margin-top: 0.5rem; font-size: 0.9em; }

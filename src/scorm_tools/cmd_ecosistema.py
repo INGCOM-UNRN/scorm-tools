@@ -295,6 +295,10 @@ def cmd_from_myst(
         None, "--un-sco/--un-sco-por-pagina", show_default=False,
         help="Todo el sitio en un único SCO, con el índice al costado (por omisión, un SCO por página).",
     ),
+    offline: Optional[bool] = typer.Option(
+        None, "--offline/--en-linea", show_default=False,
+        help="Incluir MathJax y mermaid en el paquete para que funcione sin conexión (por omisión, desde la CDN).",
+    ),
     build: bool = typer.Option(False, "--build", "-b", help="Compilar automáticamente a archivo .zip."),
     validate: bool = typer.Option(
         True, "--validate/--no-validate", help="Con --build, validar el paquete (XSD y reglas de Moodle).",
@@ -330,7 +334,7 @@ def cmd_from_myst(
         resultado = myst_to_scorm(
             sitio, target, version=version, titulo=title, aprobacion=aprobacion,
             bancos_deckard=banco_deckard, tema_dibu=tema_dibu, variantes_idkfa=variantes_idkfa, avisos=avisos,
-            forzar=force, cache_dir=cache, usar_cache=not sin_cache, resortear=resortear, un_sco=un_sco,
+            forzar=force, cache_dir=cache, usar_cache=not sin_cache, resortear=resortear, un_sco=un_sco, offline=offline,
         )
     except (OSError, ValueError) as exc:
         err_console.print(f"[red]Error al convertir el sitio MyST:[/red] {exc}")

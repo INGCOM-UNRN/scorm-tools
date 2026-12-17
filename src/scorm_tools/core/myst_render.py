@@ -122,6 +122,7 @@ class EstadoPagina:
     recursos: set[str] = field(default_factory=set)
     diagramas: list[tuple[str, str, str, str, int]] = field(default_factory=list)
     matematica: bool = False
+    mermaid: bool = False
     # Línea de la página que se está renderizando (para los avisos). `origen` es cuánto sumarle a
     # la línea de un token: un cuerpo de directiva empieza más abajo; None la congela (el
     # Markdown de otro archivo, como el enunciado de un ejercicio, no es de esta página).
@@ -574,8 +575,15 @@ class ConversorMyst:
             return (f'<iframe src="{html.escape(argumento)}" title="{html.escape(titulo)}" '
                     f'loading="lazy" class="embebido"{ident}></iframe>\n')
         if nombre == "mermaid":
-            self._avisar(estado, "los diagramas mermaid se muestran como código (el paquete no trae mermaid.js)")
-            return self._codigo(cuerpo, "mermaid")
+            # mermaid.js lo dibuja en el navegador; el código queda a mano para quien no ve el
+            # dibujo y como respaldo si la librería no carga.
+            estado.mermaid = True
+            codigo = html.escape(cuerpo.strip("\n"))
+            pie = opciones.get("caption") or argumento
+            return (f'<figure class="mermaid-figura"{ident}><pre class="mermaid">{codigo}</pre>'
+                    + (f"<figcaption>{self._md_linea(estado, pie)}</figcaption>" if pie else "")
+                    + '<details class="mermaid-fuente"><summary>Código del diagrama</summary>'
+                    f'<pre><code class="language-mermaid">{codigo}</code></pre></details></figure>\n')
         if nombre in _SIN_SALIDA:
             return ""
         if nombre in _CONTENEDORES:

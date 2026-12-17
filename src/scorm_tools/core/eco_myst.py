@@ -15,13 +15,13 @@ import yaml
 from .moodle import generate_moodle_settings
 from .models import Course, Item, Organization, Resource, ScormVersion
 from .myst_ecosistema import Cache
+from .myst_vendor import MATHJAX, MERMAID, obtener
 from .myst_render import CARPETA_DIAGRAMAS, ConversorMyst, EstadoPagina, slug
 from .myst_sitio import PaginaMyst, SitioMyst, cargar_config_scorm, cargar_sitio, leer_frontmatter
 
 APROBACION_POR_OMISION = 70
 RECURSO_COMUN = "RES-MYST-COMUN"
 ARCHIVOS_COMUNES = ("myst-scorm.js", "myst-scorm.css")
-MATHJAX = "https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-chtml.js"
 # Caché de idkfa y dibu dentro del sitio: `_build` es la salida de mystmd y nunca es una página.
 CACHE_POR_OMISION = Path("_build") / "scorm-tools"
 # Marca que deja from-myst en el destino: con ella, --force sabe que puede vaciarlo.
@@ -52,7 +52,7 @@ def _ident(texto: str, usados: set[str], prefijo: str) -> str:
 
 
 def _pagina_html(sitio: SitioMyst, titulo: str, migas: list[str], cuerpo: str, estado: EstadoPagina,
-                 aprobacion: int) -> str:
+                 aprobacion: int, offline: bool = False) -> str:
     raiz = ConversorMyst.relativa(estado, ".")
     prefijo = "" if raiz == "." else raiz + "/"
     datos = json.dumps({"aprobacion": aprobacion, "actividades": [a.a_json() for a in estado.actividades]},
@@ -62,8 +62,14 @@ def _pagina_html(sitio: SitioMyst, titulo: str, migas: list[str], cuerpo: str, e
         mathjax = (
             '<script>window.MathJax = {tex: {inlineMath: [["\\\\(", "\\\\)"]], '
             'displayMath: [["\\\\[", "\\\\]"]]}};</script>\n'
-            f'<script async src="{MATHJAX}"></script>\n'
+            f'<script async src="{prefijo + MATHJAX.archivo if offline else MATHJAX.en_linea}"></script>\n'
         )
+    mermaid = ""
+    if estado.mermaid:
+        fuente = prefijo + MERMAID.archivo if offline else MERMAID.en_linea
+        mermaid = (f'<script src="{fuente}"></script>\n'
+                   '<script>if (window.mermaid) mermaid.initialize({startOnLoad: true, securityLevel: "strict"});'
+                   "</script>\n")
     encabezado = ""
     if not estado.tiene_h1:
         subtitulo = leer_frontmatter(estado.archivo.read_text(encoding="utf-8", errors="replace")).get("subtitle")
@@ -84,7 +90,7 @@ def _pagina_html(sitio: SitioMyst, titulo: str, migas: list[str], cuerpo: str, e
 {encabezado}{cuerpo}</main>
 <script type="application/json" id="scorm-pagina">{datos}</script>
 <script src="{prefijo}myst-scorm.js"></script>
-</body>
+{mermaid}</body>
 </html>
 """
 
@@ -290,6 +296,7 @@ def myst_to_scorm(
     usar_cache: bool = True,
     resortear: bool = False,
     un_sco: bool | None = None,
+    offline: bool | None = None,
 ) -> ResultadoMyst:
     """Convierte un sitio MyST en un curso SCORM: un SCO por página del índice de `myst.yml`.
 
@@ -300,7 +307,7 @@ def myst_to_scorm(
     los SVG de dibu se guardan en `cache_dir` (por omisión `<sitio>/_build/scorm-tools`) y se
     reusan en la próxima conversión; `resortear` vuelve a sortear las de idkfa. Con `un_sco`, el
     sitio entero es un único SCO: `myst-curso.html` muestra el índice y suma lo que informa cada
-    página.
+    página. Con `offline`, MathJax y mermaid van dentro del paquete (ver `myst_vendor`).
 
     Lo que no se pasa (None) se toma de `myst-scorm.yml` y, si tampoco está ahí, del valor por
     omisión. Los bancos de deckard de ambos lados se suman.
@@ -317,6 +324,7 @@ def myst_to_scorm(
     variantes_idkfa = variantes_idkfa or config.variantes_idkfa or 1
     tema_dibu = tema_dibu or config.tema_dibu
     un_sco = un_sco if un_sco is not None else bool(config.un_sco)
+    offline = offline if offline is not None else bool(config.offline)
     bancos_deckard = list(bancos_deckard or []) + config.bancos_deckard
     if titulo or config.titulo:
         sitio.titulo = titulo or config.titulo or sitio.titulo
@@ -373,7 +381,8 @@ def myst_to_scorm(
                                   "queda su YAML a la vista")
         destino = target_dir / estado.salida
         destino.parent.mkdir(parents=True, exist_ok=True)
-        destino.write_text(_pagina_html(sitio, nodo.titulo, migas, cuerpo, estado, aprobacion), encoding="utf-8")
+        destino.write_text(_pagina_html(sitio, nodo.titulo, migas, cuerpo, estado, aprobacion, offline),
+                           encoding="utf-8")
 
         assert nodo.archivo is not None
         res_id = _ident(estado.salida.rsplit(".", 1)[0], usados, "RES")
@@ -397,8 +406,26 @@ def myst_to_scorm(
                      f"(caché en {cache.raiz}); --resortear sortea de nuevo")
     if cache.usadas["dibu"]:
         notas.append(f"{cache.usadas['dibu']} diagrama(s) de dibu desde la caché ({cache.raiz})")
-    if any(e.matematica for *_, e in renderizadas):
-        notas.append("las fórmulas se muestran con MathJax desde cdn.jsdelivr.net: sin conexión se ven en LaTeX")
+    librerias = [lib for lib, usada in ((MATHJAX, any(e.matematica for *_, e in renderizadas)),
+                                        (MERMAID, any(e.mermaid for *_, e in renderizadas))) if usada]
+    if offline:
+        peso = 0
+        for lib in librerias:
+            datos = obtener(lib, notas)
+            (target_dir / lib.archivo).parent.mkdir(parents=True, exist_ok=True)
+            (target_dir / lib.archivo).write_bytes(datos)
+            recursos[0].files.append(lib.archivo)
+            peso += len(datos)
+        if librerias:
+            notas.append(f"{' y '.join(f'{lib.nombre} {lib.version}' for lib in librerias)} van dentro del "
+                         f"paquete ({peso / 1e6:.1f} MB) para funcionar sin conexión")
+    else:
+        if MATHJAX in librerias:
+            notas.append("las fórmulas se muestran con MathJax desde cdn.jsdelivr.net: sin conexión se ven en "
+                         "LaTeX (--offline las incluye en el paquete)")
+        if MERMAID in librerias:
+            notas.append("los diagramas mermaid se dibujan con mermaid.js desde cdn.jsdelivr.net: sin conexión "
+                         "se ve su código (--offline lo incluye en el paquete)")
 
     for rel, fuente in conversor.archivos.items():
         copia = target_dir / rel

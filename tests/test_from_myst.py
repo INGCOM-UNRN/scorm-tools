@@ -697,3 +697,87 @@ esperar(function () { return DATA["cmi.location"] === "index.html" && DATA["cmi.
     assert salida["progresoQuiz"] == "0.50" and salida["siguienteAlFinal"] is True
     assert salida["retoma"] and salida["lms"]["u"] == "temas/practica.html"
     assert salida["lms"]["p"]["temas/quiz.html"]["ok"] == 1
+
+
+# ---------------------------------------------------------------------------
+# mermaid y --offline
+# ---------------------------------------------------------------------------
+
+SITIO_LIBRERIAS = {
+    "myst.yml": "version: 1\nproject:\n  title: Libs\n  toc:\n    - file: index.md\n    - file: temas/b.md\n    - file: c.md\n",
+    "index.md": "# A\n\n```{mermaid}\n:caption: Flujo.\ngraph LR\n  A --> B\n```\n",
+    "temas/b.md": "# B\n\n$$x^2$$\n",
+    "c.md": "# C\n\nSin fórmulas.\n",
+}
+
+
+def test_mermaid_se_dibuja_desde_la_cdn_y_deja_el_codigo(tmp_path):
+    from scorm_tools.core.myst_vendor import MATHJAX, MERMAID
+
+    raiz = _escribir(tmp_path / "s", SITIO_LIBRERIAS)
+    datos = _convertir(raiz, tmp_path / "c")
+    assert not datos["avisos"]
+    pagina = (tmp_path / "c" / "index.html").read_text(encoding="utf-8")
+    assert '<pre class="mermaid">graph LR\n  A --&gt; B</pre>' in pagina
+    assert "<figcaption>Flujo.</figcaption>" in pagina and "Código del diagrama" in pagina
+    assert MERMAID.en_linea in pagina and MATHJAX.en_linea not in pagina
+    assert MATHJAX.en_linea in (tmp_path / "c" / "temas" / "b.html").read_text(encoding="utf-8")
+    assert "mermaid" not in (tmp_path / "c" / "c.html").read_text(encoding="utf-8")
+    assert sum("--offline" in n for n in datos["notas"]) == 2
+    assert not (tmp_path / "c" / "vendor").exists()
+
+
+def test_offline_incluye_solo_las_librerias_que_se_usan(tmp_path, monkeypatch):
+    from scorm_tools.core.myst_vendor import MATHJAX, MERMAID
+
+    for lib in (MATHJAX, MERMAID):
+        local = tmp_path / f"{lib.nombre}.js"
+        local.write_text(f"// {lib.nombre} local\n", encoding="utf-8")
+        monkeypatch.setenv(lib.variable, str(local))
+    raiz = _escribir(tmp_path / "s", SITIO_LIBRERIAS)
+    datos = _convertir(raiz, tmp_path / "c", "--offline", "--build")
+    assert datos["validacion"]["ok"]
+    assert (tmp_path / "c" / MERMAID.archivo).read_text(encoding="utf-8") == "// mermaid local\n"
+    assert f'src="../{MATHJAX.archivo}"' in (tmp_path / "c" / "temas" / "b.html").read_text(encoding="utf-8")
+    assert f'src="{MERMAID.archivo}"' in (tmp_path / "c" / "index.html").read_text(encoding="utf-8")
+    assert "cdn.jsdelivr" not in (tmp_path / "c" / "index.html").read_text(encoding="utf-8")
+    with zipfile.ZipFile(datos["zip"]) as zf:
+        assert {MATHJAX.archivo, MERMAID.archivo} <= set(zf.namelist())
+        manifiesto = zf.read("imsmanifest.xml").decode()
+    assert MERMAID.archivo in manifiesto
+    assert sum("no es la versión verificada" in n for n in datos["notas"]) == 2
+
+    # Sin fórmulas ni mermaid no se agrega nada, aunque se pida --offline (y desde myst-scorm.yml).
+    sola = _escribir(tmp_path / "s2", {"index.md": "# Solo texto\n", "myst-scorm.yml": "offline: true\n"})
+    _convertir(sola, tmp_path / "c2")
+    assert not (tmp_path / "c2" / "vendor").exists()
+
+
+def test_librerias_se_bajan_una_vez_y_se_verifican(tmp_path, monkeypatch):
+    import hashlib
+
+    from scorm_tools.core import myst_vendor
+    from scorm_tools.core.myst_vendor import Libreria, obtener
+
+    contenido = b"// libreria\n"
+    lib = Libreria("prueba", "1.0", "https://cdn.example/prueba.js", hashlib.sha256(contenido).hexdigest(),
+                   "vendor/prueba.js")
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+    monkeypatch.delenv(lib.variable, raising=False)
+    bajadas = []
+    monkeypatch.setattr(myst_vendor, "_descargar", lambda url: bajadas.append(url) or contenido)
+    assert obtener(lib, []) == contenido and obtener(lib, []) == contenido
+    assert len(bajadas) == 1  # la segunda vez sale de la caché
+    assert (tmp_path / "cache" / "scorm-tools" / "vendor" / "prueba-1.0.js").is_file()
+
+    otra = Libreria("otra", "1.0", "https://cdn.example/otra.js", "0" * 64, "vendor/otra.js")
+    monkeypatch.delenv(otra.variable, raising=False)
+    with pytest.raises(ValueError, match="SHA-256"):
+        obtener(otra, [])
+
+    def sin_red(url):
+        raise OSError("sin red")
+
+    monkeypatch.setattr(myst_vendor, "_descargar", sin_red)
+    with pytest.raises(ValueError, match="SCORM_TOOLS_OTRA=<archivo>"):
+        obtener(otra, [])
