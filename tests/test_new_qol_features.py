@@ -134,8 +134,6 @@ def test_moodle_identifier_sanitization_and_settings() -> None:
 
 
 def test_sequencing_manifest_compilation_and_xsd_validation(tmp_path: Path) -> None:
-    from scorm_tools.core.models import Item, Organization, Resource, SequencingRule, RollupRule, Objective
-    from scorm_tools.core.descriptor import load_course
     from scorm_tools.core.packager import build_package
 
     scorm_yaml = tmp_path / "scorm.yaml"
@@ -180,7 +178,7 @@ resources:
     (tmp_path / "style.css").write_text("body { color: black; }", encoding="utf-8")
 
     zip_out = tmp_path / "advanced.zip"
-    course = build_package(tmp_path, zip_out, minify=True, inject_resizer=True)
+    build_package(tmp_path, zip_out, minify=True, inject_resizer=True)
 
     assert zip_out.exists()
     report = validate_package(zip_out)

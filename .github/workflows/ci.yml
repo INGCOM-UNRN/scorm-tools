@@ -40,10 +40,11 @@ jobs:
         with:
           python-version: "3.12"
 
-      # Solo reglas que indican errores reales: sintaxis (E9), comparaciones
-      # inválidas (F63), sentencias fuera de lugar (F7) y nombres indefinidos (F82).
-      - name: Errores de Python (ruff E9, F63, F7, F82, B)
-        run: uvx ruff check --select E9,F63,F7,F82,B --ignore B008 .
+      # Solo reglas que indican errores reales: sintaxis (E9), todo pyflakes (F: nombres
+      # indefinidos, imports y variables sin usar, redefiniciones) y bugbear (B, salvo B008,
+      # que choca con las opciones de Typer).
+      - name: Errores de Python (ruff E9, F, B)
+        run: uvx ruff check --select E9,F,B --ignore B008 .
 
       - name: Tipos (mypy)
         run: uv run --with mypy mypy

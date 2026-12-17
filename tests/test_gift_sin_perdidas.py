@@ -6,7 +6,6 @@ con escapes) terminaba con 2 y sin ningún aviso; el cloze se truncaba al primer
 
 import json
 import re
-from pathlib import Path
 
 import pytest
 from typer.testing import CliRunner

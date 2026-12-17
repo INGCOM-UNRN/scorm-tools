@@ -8,7 +8,7 @@ from typer.testing import CliRunner
 
 from scorm_tools.cli import app
 from scorm_tools.core.manifest import render_manifest
-from scorm_tools.core.models import Course, ScormVersion
+from scorm_tools.core.models import Course
 from scorm_tools.core.validator import validate_package
 
 runner = CliRunner()

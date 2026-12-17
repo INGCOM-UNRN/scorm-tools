@@ -82,7 +82,7 @@ def cmd_from_gift(
     """Convertí un banco de preguntas GIFT (Moodle) en un módulo SCORM interactivo autoevaluable."""
     avisos: list[str] = []
     try:
-        course = gift_to_scorm_sco(gift_file, target, title=title, avisos=avisos)
+        gift_to_scorm_sco(gift_file, target, title=title, avisos=avisos)
     except Exception as exc:
         err_console.print(f"[red]Error al procesar archivo GIFT:[/red] {exc}")
         raise typer.Exit(1) from exc
@@ -231,7 +231,7 @@ def cmd_from_idkfa(
 ) -> None:
     """Convertí una plantilla de tracing C de IDKFA a una lección interactiva SCORM autoevaluable."""
     try:
-        course = idkfa_to_scorm_tracing(template, target)
+        idkfa_to_scorm_tracing(template, target)
     except Exception as exc:
         err_console.print(f"[red]Error al convertir plantilla IDKFA:[/red] {exc}")
         raise typer.Exit(1) from exc
@@ -257,7 +257,7 @@ def cmd_playground(
     if target.is_dir() and any(target.iterdir()) and not force:
         err_console.print(f"[red]Error:[/red] {target} ya tiene archivos; usá --force para sobrescribirlos.")
         raise typer.Exit(1)
-    course = scaffold_wasm_playground(target, title=title)
+    scaffold_wasm_playground(target, title=title)
     zip_out = _compilar(target) if build else None
     if json_output:
         _emit_json("playground", {"directorio": str(target), "zip": str(zip_out) if zip_out else None})

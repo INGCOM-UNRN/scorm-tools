@@ -13,7 +13,9 @@ from pathlib import Path
 import pytest
 
 from scorm_tools.core.preview import PreviewError, crear_servidor, leer_manifiesto, preparar, url_de
-from test_from_myst import CHROME, _convertir, sin_herramientas, sitio  # noqa: F401 - fixtures
+from test_from_myst import CHROME, _convertir
+
+pytestmark = pytest.mark.usefixtures("sin_herramientas")
 
 
 def _hojas(items):

@@ -9,7 +9,6 @@ Esperaba `variables` como dict y falló con `AttributeError: 'list' object has n
 import json
 import shutil
 import subprocess
-from pathlib import Path
 
 import pytest
 from typer.testing import CliRunner
