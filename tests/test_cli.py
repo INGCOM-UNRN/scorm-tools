@@ -328,3 +328,19 @@ def test_version_solo_significa_version_del_paquete():
         assert "--scorm-version" in clean_output
         assert "--version" not in clean_output.replace("--scorm-version", "")
 
+
+
+def test_zip_por_omision_no_corta_en_el_ultimo_punto(tmp_path: Path) -> None:
+    gift_file = tmp_path / "p.gift"
+    gift_file.write_text("::P:: ¿Sí? {T}\n", encoding="utf-8")
+    target_dir = tmp_path / "quiz-1.2"
+    res = runner.invoke(app, ["from-gift", str(gift_file), str(target_dir), "--build", "--json"])
+    assert res.exit_code == 0, res.output
+    assert json.loads(res.output)["zip"] == str(tmp_path / "quiz-1.2.zip")
+    assert (tmp_path / "quiz-1.2.zip").is_file() and not (tmp_path / "quiz-1.zip").exists()
+
+    curso = tmp_path / "curso-v2.1"
+    assert runner.invoke(app, ["init", str(curso), "-t", "C"]).exit_code == 0
+    res = runner.invoke(app, ["build", str(curso)])
+    assert res.exit_code == 0, res.output
+    assert (tmp_path / "curso-v2.1.zip").is_file() and not (tmp_path / "curso-v2.zip").exists()

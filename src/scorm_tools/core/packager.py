@@ -28,6 +28,14 @@ def _iter_content_files(source_dir: Path):
         yield path
 
 
+def zip_por_omision(carpeta: Path) -> Path:
+    """El .zip junto a la carpeta del curso: `curso-1.2/` → `curso-1.2.zip`.
+
+    `with_suffix` cortaría en el último punto del nombre (`curso-1.2` → `curso-1.zip`).
+    """
+    return carpeta.with_name(carpeta.name + ".zip")
+
+
 def build_package(
     source_dir: Path,
     output_zip: Path,

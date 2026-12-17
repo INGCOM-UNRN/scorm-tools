@@ -20,12 +20,19 @@ from .core.ecosystem import (
     scaffold_wasm_playground,
 )
 from .core.models import ScormVersion
-from .core.packager import build_package
+from .core.packager import build_package, zip_por_omision
 from .core.validator import validate_package
 
 
 from ._cli_base import _emit_json, app, console, err_console
 from .cmd_curso import _print_report
+
+
+def _compilar(target: Path) -> Path:
+    """El --build de los from-*: arma el .zip junto a la carpeta generada."""
+    zip_out = zip_por_omision(target)
+    build_package(target, zip_out)
+    return zip_out
 
 
 @app.command("from-deckard")
@@ -51,10 +58,7 @@ def cmd_from_deckard(
     for aviso in avisos:
         err_console.print(f"[yellow]Aviso:[/yellow] {aviso}")
 
-    zip_out = None
-    if build:
-        zip_out = target.with_suffix(".zip")
-        build_package(target, zip_out)
+    zip_out = _compilar(target) if build else None
     if json_output:
         _emit_json("from-deckard", {"directorio": str(target), "avisos": avisos,
                                     "ejercicios": len(course.organization().items),
@@ -85,10 +89,7 @@ def cmd_from_gift(
 
     for aviso in avisos:
         err_console.print(f"[yellow]Aviso:[/yellow] {aviso}")
-    zip_out = None
-    if build:
-        zip_out = target.with_suffix(".zip")
-        build_package(target, zip_out)
+    zip_out = _compilar(target) if build else None
     if json_output:
         _emit_json("from-gift", {"directorio": str(target), "avisos": avisos,
                                  "zip": str(zip_out) if zip_out else None})
@@ -235,10 +236,7 @@ def cmd_from_idkfa(
         err_console.print(f"[red]Error al convertir plantilla IDKFA:[/red] {exc}")
         raise typer.Exit(1) from exc
 
-    zip_out = None
-    if build:
-        zip_out = target.with_suffix(".zip")
-        build_package(target, zip_out)
+    zip_out = _compilar(target) if build else None
     if json_output:
         _emit_json("from-idkfa", {"directorio": str(target), "zip": str(zip_out) if zip_out else None})
         return
@@ -260,10 +258,7 @@ def cmd_playground(
         err_console.print(f"[red]Error:[/red] {target} ya tiene archivos; usá --force para sobrescribirlos.")
         raise typer.Exit(1)
     course = scaffold_wasm_playground(target, title=title)
-    zip_out = None
-    if build:
-        zip_out = target.with_suffix(".zip")
-        build_package(target, zip_out)
+    zip_out = _compilar(target) if build else None
     if json_output:
         _emit_json("playground", {"directorio": str(target), "zip": str(zip_out) if zip_out else None})
         return
@@ -349,9 +344,7 @@ def cmd_from_myst(
     zip_out = None
     informe = None
     if build:
-        # with_suffix pisaría lo que sigue al último punto (`curso-1.2` → `curso-1.zip`).
-        zip_out = target.with_name(target.name + ".zip")
-        build_package(target, zip_out)
+        zip_out = _compilar(target)
         if validate or a11y:
             informe = validate_package(zip_out, a11y=a11y)
     if json_output:

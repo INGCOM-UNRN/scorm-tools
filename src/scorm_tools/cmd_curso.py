@@ -13,7 +13,7 @@ from rich.table import Table
 from .core.descriptor import CourseDescriptorError, load_course
 from .core.doctor import ejecutar_diagnostico_doctor
 from .core.models import ScormVersion
-from .core.packager import build_package
+from .core.packager import build_package, zip_por_omision
 from .core.scaffold import scaffold_course
 from .core.validator import ValidationReport, validate_package
 
@@ -72,7 +72,7 @@ def init(
 def build(
     source: Path = typer.Argument(..., help="Directorio del curso (con scorm.yaml)."),
     output: Optional[Path] = typer.Option(
-        None, "--output", "-o", help="Ruta del .zip resultante (por defecto <source>.zip)."
+        None, "--output", "-o", help="Ruta del .zip resultante (por defecto, <source>.zip junto a la carpeta)."
     ),
     validate: bool = typer.Option(
         True, "--validate/--no-validate", help="Validar el paquete tras generarlo."
@@ -99,7 +99,7 @@ def build(
         err_console.print(f"[red]Error:[/red] {source} no es un directorio válido.")
         raise typer.Exit(1)
 
-    output_zip = output or source.with_suffix(".zip")
+    output_zip = output or zip_por_omision(source)
 
     try:
         course = build_package(
