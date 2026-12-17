@@ -13,12 +13,15 @@ from typing import Any
 import yaml
 
 from .models import Course, Item, Organization, Resource, ScormVersion
+from .myst_ecosistema import Cache
 from .myst_render import CARPETA_DIAGRAMAS, ConversorMyst, EstadoPagina, slug
 from .myst_sitio import PaginaMyst, SitioMyst, cargar_sitio, leer_frontmatter
 
 RECURSO_COMUN = "RES-MYST-COMUN"
 ARCHIVOS_COMUNES = ("myst-scorm.js", "myst-scorm.css")
 MATHJAX = "https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-chtml.js"
+# Caché de idkfa y dibu dentro del sitio: `_build` es la salida de mystmd y nunca es una página.
+CACHE_POR_OMISION = Path("_build") / "scorm-tools"
 # Marca que deja from-myst en el destino: con ella, --force sabe que puede vaciarlo.
 # Empieza con punto, así que build no la empaqueta.
 MARCA_DESTINO = ".from-myst"
@@ -148,13 +151,18 @@ def myst_to_scorm(
     variantes_idkfa: int = 1,
     avisos: list[str] | None = None,
     forzar: bool = False,
+    cache_dir: Path | None = None,
+    usar_cache: bool = True,
+    resortear: bool = False,
 ) -> ResultadoMyst:
     """Convierte un sitio MyST en un curso SCORM: un SCO por página del índice de `myst.yml`.
 
     Las páginas con actividades evaluables (`{voight}`, `{idkfa}`) informan la nota y el
     aprobado según `aprobacion`; las de ejercicios (`{deckard}`), la completitud; las demás
     quedan completas al abrirlas. Los diagramas `{dibu}` se dibujan como SVG dentro del paquete.
-    Un destino con archivos requiere `forzar` (ver `preparar_destino`).
+    Un destino con archivos requiere `forzar` (ver `preparar_destino`). Las variantes de idkfa y
+    los SVG de dibu se guardan en `cache_dir` (por omisión `<sitio>/_build/scorm-tools`) y se
+    reusan en la próxima conversión; `resortear` vuelve a sortear las de idkfa.
     """
     if avisos is None:
         avisos = []
@@ -163,7 +171,8 @@ def myst_to_scorm(
     sitio = cargar_sitio(sitio_dir, avisos)
     if titulo:
         sitio.titulo = titulo
-    conversor = ConversorMyst(sitio, avisos, bancos_deckard, tema_dibu, variantes_idkfa)
+    cache = Cache((cache_dir or sitio.raiz / CACHE_POR_OMISION) if usar_cache else None)
+    conversor = ConversorMyst(sitio, avisos, bancos_deckard, tema_dibu, variantes_idkfa, cache, resortear)
 
     renderizadas: list[tuple[PaginaMyst, list[str], str, EstadoPagina]] = []
 
@@ -232,6 +241,11 @@ def myst_to_scorm(
     notas: list[str] = []
     if not sitio.tiene_config:
         notas.append(f"{sitio.raiz} no tiene myst.yml: se tomaron todos los .md del directorio")
+    if cache.usadas["idkfa"]:
+        notas.append(f"{cache.usadas['idkfa']} plantilla(s) de idkfa con las variantes del sorteo anterior "
+                     f"(caché en {cache.raiz}); --resortear sortea de nuevo")
+    if cache.usadas["dibu"]:
+        notas.append(f"{cache.usadas['dibu']} diagrama(s) de dibu desde la caché ({cache.raiz})")
     if any(e.matematica for *_, e in renderizadas):
         notas.append("las fórmulas se muestran con MathJax desde cdn.jsdelivr.net: sin conexión se ven en LaTeX")
 

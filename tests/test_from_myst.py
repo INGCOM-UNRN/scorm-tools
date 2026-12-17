@@ -53,6 +53,11 @@ Error de compilación.
 
 DIBU_SIMULADO = """#!{python}
 import json, sys
+if "--version" in sys.argv:
+    print("dibu 9.9.9")
+    sys.exit(0)
+with open(sys.argv[0] + ".llamadas", "a") as f:
+    f.write(" ".join(sys.argv[1:]) + "\\n")
 for linea in sys.stdin:
     pedido = json.loads(linea)
     bloque = pedido["block"]
@@ -62,6 +67,38 @@ for linea in sys.stdin:
         svg = '<svg xmlns="http://www.w3.org/2000/svg" role="img" aria-label="x"><text>' + bloque["type"] + "</text></svg>"
         print(json.dumps({{"id": pedido["id"], "svg": svg}}))
 """
+
+
+# idkfa y voight simulados: cada sorteo da una pregunta distinta (cuenta en sorteos.txt), para
+# ver si la conversión volvió a sortear o reusó la caché.
+IDKFA_SIMULADO = """#!{python}
+import json, sys
+from pathlib import Path
+salida = Path(sys.argv[sys.argv.index("-o") + 1])
+cuenta = Path(sys.argv[0]).with_name("sorteos.txt")
+n = int(cuenta.read_text()) + 1 if cuenta.exists() else 1
+cuenta.write_text(str(n))
+salida.write_text("<quiz>sorteo %d</quiz>" % n)
+print(json.dumps({{"ok": True, "errores": []}}))
+"""
+
+VOIGHT_SIMULADO = """#!{python}
+import re, sys
+if sys.argv[1:3] != ["convert", "xml-to-gift"]:
+    sys.exit(1)  # gift-to-json: que parsee el respaldo propio
+n = re.search(r"sorteo (\\d+)", open(sys.argv[3]).read()).group(1)
+print("::Sorteo " + n + "::¿Cuánto vale n? {{=" + n + " ~0}}")
+"""
+
+
+@pytest.fixture
+def idkfa_simulado(tmp_path, monkeypatch) -> Path:
+    for nombre, fuente in (("idkfa", IDKFA_SIMULADO), ("voight", VOIGHT_SIMULADO)):
+        script = tmp_path / f"{nombre}-simulado"
+        script.write_text(fuente.format(python=sys.executable), encoding="utf-8")
+        script.chmod(0o755)
+        monkeypatch.setenv(f"SCORM_TOOLS_{nombre.upper()}", str(script))
+    return tmp_path / "sorteos.txt"
 
 
 @pytest.fixture(autouse=True)
@@ -374,6 +411,56 @@ def test_estricto_falla_con_avisos_pero_no_con_notas(tmp_path):
     res = runner.invoke(app, ["from-myst", str(sucio), str(tmp_path / "c2"), "--estricto"])
     assert res.exit_code == 1 and "--estricto" in res.output
     assert (tmp_path / "c2" / "index.html").is_file()  # el curso se genera igual
+
+
+def _pregunta_idkfa(destino: Path) -> str:
+    html = (destino / "temas" / "practica.html").read_text(encoding="utf-8")
+    return re.search(r"¿Cuánto vale n\?.*?value=\"0\"> <span>(\d+)</span>", html, re.S).group(1)
+
+
+def test_idkfa_reusa_las_variantes_de_la_cache(sitio, tmp_path, idkfa_simulado):
+    _convertir(sitio, tmp_path / "c1")
+    assert idkfa_simulado.read_text() == "1" and _pregunta_idkfa(tmp_path / "c1") == "1"
+    assert list((sitio / "_build" / "scorm-tools" / "idkfa").glob("*.gift"))
+
+    datos = _convertir(sitio, tmp_path / "c2")
+    assert idkfa_simulado.read_text() == "1" and _pregunta_idkfa(tmp_path / "c2") == "1"
+    assert any("variantes del sorteo anterior" in n for n in datos["notas"])
+
+    _convertir(sitio, tmp_path / "c3", "--resortear")
+    assert idkfa_simulado.read_text() == "2" and _pregunta_idkfa(tmp_path / "c3") == "2"
+    _convertir(sitio, tmp_path / "c4")
+    assert _pregunta_idkfa(tmp_path / "c4") == "2"  # el nuevo sorteo reemplazó al anterior
+
+
+def test_idkfa_cambia_de_variantes_si_cambia_la_plantilla(sitio, tmp_path, idkfa_simulado):
+    _convertir(sitio, tmp_path / "c1")
+    plantilla = sitio / "plantillas" / "doble.c"
+    plantilla.write_text(plantilla.read_text(encoding="utf-8") + "\n", encoding="utf-8")
+    _convertir(sitio, tmp_path / "c2")
+    assert idkfa_simulado.read_text() == "2"
+
+
+def test_sin_cache_no_lee_ni_guarda(sitio, tmp_path, idkfa_simulado):
+    _convertir(sitio, tmp_path / "c1", "--sin-cache")
+    _convertir(sitio, tmp_path / "c2", "--sin-cache")
+    assert idkfa_simulado.read_text() == "2"
+    assert not (sitio / "_build").exists()
+
+
+def test_dibu_reusa_los_svg_y_separa_por_theme(sitio, tmp_path, dibu_simulado):
+    cache = tmp_path / "cache"
+    llamadas = Path(str(dibu_simulado) + ".llamadas")
+    _convertir(sitio, tmp_path / "c1", "--cache", str(cache))
+    assert len(llamadas.read_text().splitlines()) == 1
+    assert len(list((cache / "dibu" / "9.9.9").glob("*.svg"))) == 2
+
+    datos = _convertir(sitio, tmp_path / "c2", "--cache", str(cache))
+    assert len(llamadas.read_text().splitlines()) == 1  # no volvió a llamar a dibu
+    assert datos["diagramas"] == 2 and any("2 diagrama(s) de dibu desde la caché" in n for n in datos["notas"])
+
+    _convertir(sitio, tmp_path / "c3", "--cache", str(cache), "--tema-dibu", "dark")
+    assert llamadas.read_text().splitlines()[-1] == "batch --theme dark"
 
 
 def test_destino_con_archivos_pide_force(sitio, tmp_path):

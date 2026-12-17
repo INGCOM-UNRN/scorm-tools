@@ -43,6 +43,7 @@ from mdit_py_plugins.tasklists import tasklists_plugin
 
 from .myst_ecosistema import (
     LENGUAJES_DIBU,
+    Cache,
     LoteDibu,
     bloques_dibu,
     cargar_ejercicio,
@@ -170,12 +171,16 @@ class ConversorMyst:
         bancos_deckard: list[Path] | None = None,
         tema_dibu: str | None = None,
         variantes_idkfa: int = 1,
+        cache: Cache | None = None,
+        resortear: bool = False,
     ) -> None:
         self.sitio = sitio
         self.avisos = avisos
         self.bancos_deckard = [b.resolve() for b in bancos_deckard or []]
         self.variantes_idkfa = max(1, variantes_idkfa)
-        self.lote_dibu = LoteDibu(tema_dibu)
+        self.cache = cache or Cache(None)
+        self.resortear = resortear
+        self.lote_dibu = LoteDibu(tema_dibu, self.cache)
         self.archivos: dict[str, Path] = {}  # ruta en el paquete → archivo de origen
         self.salidas: dict[Path, str] = {}
         for pagina in sitio.paginas():
@@ -668,7 +673,7 @@ class ConversorMyst:
             raise FileNotFoundError(f"no existe la plantilla {argumento}")
         variantes = int(opciones.get("variantes") or self.variantes_idkfa)
         avisos: list[str] = []
-        preguntas = preguntas_de_idkfa(ruta, variantes, avisos)
+        preguntas = preguntas_de_idkfa(ruta, variantes, avisos, self.cache, self.resortear)
         for aviso in avisos:
             self._avisar(estado, aviso)
         titulo = opciones.get("titulo") or opciones.get("title") or "Seguimiento de código"

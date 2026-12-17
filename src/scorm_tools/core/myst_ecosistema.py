@@ -34,20 +34,67 @@ LENGUAJES_DIBU = ("estructura", "statics", "dibu")
 
 
 # ---------------------------------------------------------------------------
+# caché entre conversiones
+# ---------------------------------------------------------------------------
+
+class Cache:
+    """Resultados de idkfa y dibu guardados entre conversiones (`raiz` None: sin caché).
+
+    - idkfa: el GIFT de las variantes, por plantilla y cantidad. Además de ahorrar el sorteo
+      (compilar y correr cada variante), mantiene las mismas preguntas al republicar el curso:
+      un sorteo nuevo cambiaría la respuesta correcta de lo que los alumnos ya entregaron.
+    - dibu: cada SVG, por bloque y theme, en una carpeta por versión de dibu.
+    """
+
+    def __init__(self, raiz: Path | None) -> None:
+        self.raiz = raiz
+        self.usadas: dict[str, int] = {"idkfa": 0, "dibu": 0}
+
+    def _ruta(self, tipo: str, clave: str) -> Path | None:
+        return self.raiz / tipo / clave if self.raiz else None
+
+    def leer(self, tipo: str, clave: str) -> str | None:
+        ruta = self._ruta(tipo, clave)
+        if ruta is None or not ruta.is_file():
+            return None
+        self.usadas[tipo.split("/")[0]] += 1
+        return ruta.read_text(encoding="utf-8")
+
+    def guardar(self, tipo: str, clave: str, texto: str) -> None:
+        ruta = self._ruta(tipo, clave)
+        if ruta is None:
+            return
+        try:
+            ruta.parent.mkdir(parents=True, exist_ok=True)
+            ruta.write_text(texto, encoding="utf-8")
+        except OSError:
+            pass  # una caché que no se puede escribir no impide convertir
+
+
+def _hash(*partes: str | bytes) -> str:
+    h = hashlib.sha1()
+    for parte in partes:
+        h.update(parte if isinstance(parte, bytes) else parte.encode("utf-8"))
+        h.update(b"\0")
+    return h.hexdigest()[:16]
+
+
+# ---------------------------------------------------------------------------
 # dibu
 # ---------------------------------------------------------------------------
 
 class LoteDibu:
     """Junta los bloques de dibu de todo el sitio y los dibuja con un solo `dibu batch`."""
 
-    def __init__(self, tema: str | None = None) -> None:
+    def __init__(self, tema: str | None = None, cache: Cache | None = None) -> None:
         self.tema = tema
+        self.cache = cache or Cache(None)
         self._pedidos: dict[str, dict[str, Any]] = {}
 
     def pedir(self, bloque: dict[str, Any]) -> str:
-        """Registra un bloque y devuelve su clave (el SHA-1 de su JSON canónico)."""
+        """Registra un bloque y devuelve su clave (el SHA-1 del theme y su JSON canónico)."""
         canonico = json.dumps(bloque, sort_keys=True, ensure_ascii=False)
-        clave = hashlib.sha1(canonico.encode("utf-8")).hexdigest()[:12]
+        clave = _hash(self.tema or "", canonico)[:12]
         self._pedidos.setdefault(clave, bloque)
         return clave
 
@@ -62,7 +109,15 @@ class LoteDibu:
         if not dibu:
             falta = FileNotFoundError("dibu no está instalado (cargo install o SCORM_TOOLS_DIBU)")
             return {clave: falta for clave in self._pedidos}
-        claves = list(self._pedidos)
+        resultado: dict[str, str | Exception] = {}
+        carpeta = f"dibu/{_version_dibu(dibu)}"
+        for clave in self._pedidos:
+            svg = self.cache.leer(carpeta, f"{clave}.svg")
+            if svg is not None:
+                resultado[clave] = svg
+        claves = [c for c in self._pedidos if c not in resultado]
+        if not claves:
+            return resultado
         entrada = "".join(
             json.dumps({"id": clave, "block": self._pedidos[clave]}, ensure_ascii=False) + "\n"
             for clave in claves
@@ -72,12 +127,11 @@ class LoteDibu:
             proc = subprocess.run(comando, input=entrada, text=True, capture_output=True,
                                   timeout=300, check=False)
         except (OSError, subprocess.SubprocessError) as exc:
-            return {clave: exc for clave in claves}
+            return {**resultado, **{clave: exc for clave in claves}}
         if proc.returncode != 0 and not proc.stdout.strip():
             error = RuntimeError(proc.stderr.strip() or f"dibu batch terminó con código {proc.returncode}")
-            return {clave: error for clave in claves}
+            return {**resultado, **{clave: error for clave in claves}}
 
-        resultado: dict[str, str | Exception] = {}
         for posicion, linea in enumerate(l for l in proc.stdout.splitlines() if l.strip()):
             try:
                 resp = json.loads(linea)
@@ -89,11 +143,23 @@ class LoteDibu:
                 continue
             if resp.get("svg"):
                 resultado[clave] = resp["svg"]
+                self.cache.guardar(carpeta, f"{clave}.svg", resp["svg"])
             else:
                 resultado[clave] = ValueError(resp.get("error") or "dibu no devolvió el diagrama")
         for clave in claves:
             resultado.setdefault(clave, RuntimeError("dibu no respondió por este bloque"))
         return resultado
+
+
+def _version_dibu(dibu: str) -> str:
+    """`dibu --version` hecho nombre de carpeta: otra versión puede dibujar distinto."""
+    try:
+        proc = subprocess.run([dibu, "--version"], text=True, capture_output=True, timeout=30, check=False,
+                              stdin=subprocess.DEVNULL)
+        version = proc.stdout.strip().split()[-1] if proc.stdout.strip() else "desconocida"
+    except (OSError, subprocess.SubprocessError):
+        version = "desconocida"
+    return re.sub(r"[^A-Za-z0-9.\-]+", "-", version)
 
 
 def bloques_dibu(fuente: str) -> list[dict[str, Any]]:
@@ -173,12 +239,22 @@ def leer_banco(ruta: Path) -> str:
 # idkfa: plantillas de tracing
 # ---------------------------------------------------------------------------
 
-def preguntas_de_idkfa(plantilla: Path, variantes: int, avisos: list[str]) -> list[dict[str, Any]]:
+def preguntas_de_idkfa(plantilla: Path, variantes: int, avisos: list[str],
+                       cache: Cache | None = None, resortear: bool = False) -> list[dict[str, Any]]:
     """Variantes sorteadas y verificadas por idkfa; sin idkfa, la plantilla leída tal cual.
 
-    Una pregunta sin clave (`correcta` por expresión que solo idkfa sabe resolver) lleva
-    `sin_clave`: la actividad registra la respuesta pero no emite veredicto.
+    Las variantes de un sorteo anterior se toman de `cache` (salvo con `resortear`). Una pregunta
+    sin clave (`correcta` por expresión que solo idkfa sabe resolver) lleva `sin_clave`: la
+    actividad registra la respuesta pero no emite veredicto.
     """
+    cache = cache or Cache(None)
+    clave = f"{_hash(plantilla.read_bytes(), str(variantes))}.gift"
+    if not resortear:
+        guardado = cache.leer("idkfa", clave)
+        if guardado is not None:
+            preguntas = preguntas_de_banco(guardado, avisos, plantilla.name)
+            if preguntas:
+                return preguntas
     idkfa, voight = binario("idkfa"), binario("voight")
     if idkfa and voight:
         with tempfile.TemporaryDirectory(prefix="scorm-idkfa-") as tmp:
@@ -192,8 +268,10 @@ def preguntas_de_idkfa(plantilla: Path, variantes: int, avisos: list[str]) -> li
             except (OSError, subprocess.SubprocessError, json.JSONDecodeError) as exc:
                 informe, proc = {"errores": [str(exc)]}, None
             if proc is not None and proc.returncode == 0 and informe.get("ok") and salida.is_file():
-                preguntas = preguntas_de_banco(_gift_desde_xml(salida), avisos, plantilla.name)
+                gift = _gift_desde_xml(salida)
+                preguntas = preguntas_de_banco(gift, avisos, plantilla.name)
                 if preguntas:
+                    cache.guardar("idkfa", clave, gift)
                     return preguntas
             detalle = "; ".join(str(e.get("razon", e)) if isinstance(e, dict) else str(e)
                                 for e in informe.get("errores") or []) or (

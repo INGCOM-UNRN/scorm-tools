@@ -309,6 +309,14 @@ def cmd_from_myst(
     estricto: bool = typer.Option(
         False, "--estricto", help="Terminar con código 1 si hubo avisos (para CI).",
     ),
+    cache: Optional[Path] = typer.Option(
+        None, "--cache", file_okay=False,
+        help="Carpeta de la caché de idkfa y dibu (por omisión <sitio>/_build/scorm-tools).",
+    ),
+    sin_cache: bool = typer.Option(False, "--sin-cache", help="No leer ni guardar la caché."),
+    resortear: bool = typer.Option(
+        False, "--resortear", help="Sortear de nuevo las variantes de idkfa en lugar de reusar las de la caché.",
+    ),
     json_output: bool = typer.Option(False, "--json", help="Emite el resultado en formato JSON versionado."),
 ) -> None:
     """Convertí un sitio MyST en un curso SCORM (diagramas dibu, idkfa, deckard y cuestionarios de voight)."""
@@ -319,7 +327,7 @@ def cmd_from_myst(
         resultado = myst_to_scorm(
             sitio, target, version=version, titulo=title, aprobacion=aprobacion,
             bancos_deckard=banco_deckard, tema_dibu=tema_dibu, variantes_idkfa=variantes_idkfa, avisos=avisos,
-            forzar=force,
+            forzar=force, cache_dir=cache, usar_cache=not sin_cache, resortear=resortear,
         )
     except (OSError, ValueError) as exc:
         err_console.print(f"[red]Error al convertir el sitio MyST:[/red] {exc}")
