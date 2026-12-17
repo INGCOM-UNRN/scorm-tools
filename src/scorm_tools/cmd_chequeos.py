@@ -116,7 +116,7 @@ def cmd_check_size(
 def cmd_moodle_config(
     source: Path = typer.Argument(..., exists=True, help="Directorio del curso (con scorm.yaml)."),
     output: Optional[Path] = typer.Option(None, "--output", "-o", help="Ruta donde guardar moodle_settings.json (opcional)."),
-    grademethod: int = typer.Option(1, "--grade-method", help="Método de calificación: 1=Más alta, 2=Promedio, 3=Primer intento, 4=Último."),
+    grademethod: int = typer.Option(1, "--grade-method", help="Método de calificación de Moodle: 0=Objetos de aprendizaje, 1=Más alta, 2=Promedio, 3=Suma.", min=0, max=3),
     maxattempt: int = typer.Option(3, "--max-attempts", help="Número máximo de intentos permitidos."),
     popup: int = typer.Option(0, "--popup", help="Visualización: 0=Enmarcado en página, 1=Nueva ventana."),
     json_output: bool = typer.Option(False, "--json", help="Emite la configuración exclusivamente en JSON."),

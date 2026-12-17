@@ -61,15 +61,16 @@ def audit_moodle_compatibility(course: Course) -> list[str]:
 
 def generate_moodle_settings(
     course: Course,
-    grademethod: int = 1,  # 1=HIGHEST_GRADE, 2=AVERAGE, 3=FIRST_ATTEMPT, 4=LAST_COMPLETED_ATTEMPT
+    grademethod: int = 1,  # Moodle (mod/scorm): 0=objetos de aprendizaje, 1=más alta, 2=promedio, 3=suma
     maxattempt: int = 3,
     popup: int = 0,  # 0=Enmarcado en ventana actual, 1=Nueva ventana
 ) -> dict[str, Any]:
     """Genera el diccionario de configuración recomendada para importar la actividad en Moodle."""
-    has_score = any(
-        it.mastery_score is not None
-        for it in course.organization().items
-    )
+    def con_nota(items: list[Any]) -> bool:
+        # Los items anidados también cuentan: un curso con grupos tiene la nota más abajo.
+        return any(it.mastery_score is not None or con_nota(it.children) for it in items)
+
+    has_score = con_nota(course.organization().items)
 
     return {
         "course_title": course.title,

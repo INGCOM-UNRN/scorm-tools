@@ -218,3 +218,14 @@ def test_parse_gift_questions_and_diagram() -> None:
     assert "Memoria Stack" in diagram
     assert "Memoria Heap" in diagram
     assert "0x1000" in diagram
+
+
+def test_moodle_settings_ve_la_nota_de_los_items_anidados():
+    from scorm_tools.core.models import Course, Item, Organization, Resource
+    from scorm_tools.core.moodle import generate_moodle_settings
+
+    hoja = Item(identifier="I2", title="Quiz", resource_identifier="R1", mastery_score=70)
+    grupo = Item(identifier="G1", title="Grupo", children=[hoja])
+    course = Course(identifier="C", title="C", organizations=[Organization("O", "O", [grupo])],
+                    resources=[Resource("R1", "q.html")])
+    assert generate_moodle_settings(course)["activity_settings"]["maxgrade"] == 100
