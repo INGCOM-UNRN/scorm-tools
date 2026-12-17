@@ -24,6 +24,8 @@ versiones según [SemVer](https://semver.org/lang/es/).
 - **from-myst**: `moodle_settings.json` junto al curso, ajustado a varios SCO (fuera del `.zip`)
 - **from-myst**: `--un-sco` arma todo el sitio como un único SCO con índice propio
 - **preview**: probar un curso (carpeta o `.zip`) en un LMS simulado local
+- **from-myst**: `{mermaid}` se dibuja con mermaid.js (antes se mostraba como código)
+- **from-myst**: `--offline` incluye MathJax y mermaid en el paquete, verificados por SHA-256
 
 ### Corregido
 
@@ -32,6 +34,8 @@ versiones según [SemVer](https://semver.org/lang/es/).
 - **moodle-config**: la calificación de los items anidados se tiene en cuenta (un curso con grupos
   quedaba sin nota) y `--grade-method` describe los valores reales de Moodle (0 a 3)
 - **build**: `moodle_settings.json` ya no entra en el `.zip`
+- **build**, **from-deckard**, **from-gift**, **from-idkfa**, **playground**: el `.zip` por omisión
+  conserva el nombre de la carpeta (`curso-1.2/` daba `curso-1.zip`)
 
 ## [2027-A.0] - 2026-12-02
 

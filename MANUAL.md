@@ -121,7 +121,7 @@ Generá imsmanifest.xml y empaquetá el curso en un .zip para Moodle.
 #### Opciones y Banderas
 | Opción / Banderas | Tipo | Por Defecto | Descripción |
 | :--- | :--- | :--- | :--- |
-| `--output`, `-o` | `Optional[Path]` | `None` | Ruta del .zip resultante (por defecto <source>.zip). |
+| `--output`, `-o` | `Optional[Path]` | `None` | Ruta del .zip resultante (por defecto, `<source>.zip` junto a la carpeta: `curso-1.2/` → `curso-1.2.zip`). |
 | `--validate/--no-validate` | `bool` | `True` | Validar el paquete tras generarlo. |
 | `--minify` | `bool` | `False` | Minificar scripts JavaScript y estilos CSS antes de empaquetar. |
 | `--sourcemap` | `bool` | `False` | Generar source maps .map para archivos minificados. |
@@ -467,6 +467,7 @@ etiquetas del ecosistema convertidas en diagramas y actividades.
 | `--sin-cache` | `bool` | `False` | No leer ni guardar la caché. |
 | `--resortear` | `bool` | `False` | Sortear de nuevo las variantes de idkfa en lugar de reusar las de la caché. |
 | `--un-sco/--un-sco-por-pagina` | `bool` | un SCO por página | Todo el sitio en un único SCO, con el índice al costado. |
+| `--offline/--en-linea` | `bool` | en línea | Incluir MathJax y mermaid en el paquete para que funcione sin conexión. |
 | `--json` | `bool` | `False` | Emite el resultado (páginas, actividades, diagramas, avisos, notas, validación) en JSON versionado. |
 
 Lo que no se pasa por línea de comandos se toma de `myst-scorm.yml` (ver abajo) y, si tampoco
@@ -486,6 +487,7 @@ tema_dibu: color           # un preset o un archivo de theme
 variantes_idkfa: 2
 cache: scorm-cache         # p. ej. una carpeta versionada, para fijar los sorteos
 un_sco: false              # true: todo el sitio en un único SCO
+offline: false             # true: MathJax y mermaid dentro del paquete
 ```
 
 Una opción desconocida se avisa (con «¿quisiste decir…?»); un valor inválido es un error.
@@ -538,11 +540,28 @@ un curso con muchas actividades conviene 2004 (se avisa en las notas).
 #### MyST soportado
 Encabezados con ancla, frontmatter (`title`, `subtitle`), `(etiqueta)=`, `[](#etiqueta)`,
 `{ref}`, `{numref}`, `{doc}`, `{download}`, `{math}`, `{abbr}`, `{sub}`, `{sup}`, `{kbd}`,
-matemática con `$`/`$$` (MathJax desde CDN), tablas, notas al pie, listas de definiciones y de
+matemática con `$`/`$$` (MathJax), diagramas `mermaid` (mermaid.js), tablas, notas al pie, listas de definiciones y de
 tareas; directivas de admonición (`note`, `tip`, `warning`…, con `:class: dropdown`), `code`,
 `code-block`, `literalinclude`, `include`, `figure`, `image`, `math`, `table`, `list-table`,
 `iframe`, `dropdown`, `tab-set`/`tab-item`, `card`, `exercise`/`solution`, entre otras.
-`mermaid` se muestra como código. Lo que no tiene equivalente se informa como aviso.
+Lo que no tiene equivalente se informa como aviso.
+
+Un `{mermaid}` (con `:caption:` opcional) se dibuja en el navegador; su código queda en un
+desplegable «Código del diagrama», para quien no ve el dibujo y como respaldo si la librería no
+carga.
+
+#### Sin conexión (`--offline`)
+Por omisión, MathJax y mermaid se cargan desde cdn.jsdelivr.net (con la versión fija): sin
+conexión, las fórmulas se ven en LaTeX y los diagramas como código, y las notas lo dicen. Con
+`--offline` (u `offline: true`) van dentro del paquete, en `vendor/`, solo si alguna página los
+usa: MathJax 3.2.2 (`tex-svg.js`, con las fuentes dentro; ~2 MB) y mermaid 11.4.1 (la versión
+UMD, que carga también desde `file://`; ~2,5 MB). Se bajan una vez a
+`$XDG_CACHE_HOME/scorm-tools/vendor` (por omisión `~/.cache/...`) y se verifican por SHA-256.
+En una máquina sin red, `SCORM_TOOLS_MATHJAX` y `SCORM_TOOLS_MERMAID` apuntan a un archivo
+local; si no es la versión verificada, se incluye igual y se avisa en las notas.
+
+MathJax sin conexión cubre TeX con AMS; un paquete que MathJax carga a pedido (por ejemplo, con
+`\require`) no está en el paquete.
 
 #### Etiquetas del ecosistema
 ````markdown

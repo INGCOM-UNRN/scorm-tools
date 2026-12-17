@@ -202,6 +202,8 @@ Para el trabajo de todos los días:
 - **Cuestionarios** con `:mezclar:`, `:intentos:`, `:mostrar-correctas:` y `:aprobacion:`.
 - **`--un-sco`**: todo el sitio en un único SCO, con el índice al costado.
 - **`moodle_settings.json`** junto al curso, con la configuración recomendada para Moodle.
+- **`{mermaid}`** se dibuja con mermaid.js y **`--offline`** incluye MathJax y mermaid en el
+  paquete, para un LMS o un aula sin conexión.
 
 Para ver el curso como lo vería un alumno, sin subirlo a Moodle:
 
