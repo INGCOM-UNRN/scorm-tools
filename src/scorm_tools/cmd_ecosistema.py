@@ -278,13 +278,13 @@ def cmd_playground(
 def cmd_from_myst(
     sitio: Path = typer.Argument(..., exists=True, file_okay=False, help="Directorio del sitio MyST (el que tiene myst.yml)."),
     target: Path = typer.Argument(..., help="Directorio destino del curso SCORM."),
-    version: ScormVersion = typer.Option(
-        ScormVersion.SCORM_2004_4ED, "--scorm-version", help="Versión SCORM (1.2 o 2004)."
+    version: Optional[ScormVersion] = typer.Option(
+        None, "--scorm-version", help="Versión SCORM (1.2 o 2004; por omisión 2004-4ed).", show_default=False,
     ),
     title: Optional[str] = typer.Option(None, "--title", "-t", help="Título del curso (por omisión, el de myst.yml)."),
-    aprobacion: int = typer.Option(
-        70, "--aprobacion", min=0, max=100,
-        help="Nota (0-100) para aprobar una página con cuestionarios de voight o idkfa.",
+    aprobacion: Optional[int] = typer.Option(
+        None, "--aprobacion", min=0, max=100, show_default=False,
+        help="Nota (0-100) para aprobar una página con cuestionarios de voight o idkfa (por omisión 70).",
     ),
     banco_deckard: list[Path] = typer.Option(
         [], "--banco-deckard", help="Banco de deckard donde buscar los ejercicios que {deckard} nombra por id (repetible).",
@@ -292,8 +292,9 @@ def cmd_from_myst(
     tema_dibu: Optional[str] = typer.Option(
         None, "--tema-dibu", help="Theme de dibu para los diagramas (ink, color, high-contrast, dark o un archivo).",
     ),
-    variantes_idkfa: int = typer.Option(
-        1, "--variantes-idkfa", min=1, help="Variantes que idkfa sortea por plantilla (cada una es una pregunta).",
+    variantes_idkfa: Optional[int] = typer.Option(
+        None, "--variantes-idkfa", min=1, show_default=False,
+        help="Variantes que idkfa sortea por plantilla, cada una es una pregunta (por omisión 1).",
     ),
     build: bool = typer.Option(False, "--build", "-b", help="Compilar automáticamente a archivo .zip."),
     validate: bool = typer.Option(
@@ -319,7 +320,10 @@ def cmd_from_myst(
     ),
     json_output: bool = typer.Option(False, "--json", help="Emite el resultado en formato JSON versionado."),
 ) -> None:
-    """Convertí un sitio MyST en un curso SCORM (diagramas dibu, idkfa, deckard y cuestionarios de voight)."""
+    """Convertí un sitio MyST en un curso SCORM (diagramas dibu, idkfa, deckard y cuestionarios de voight).
+
+    Las opciones que no se pasan se toman de myst-scorm.yml, junto a myst.yml, si existe.
+    """
     if a11y and not build:
         raise typer.BadParameter("--a11y revisa el paquete armado: usalo junto con --build.", param_hint="--a11y")
     avisos: list[str] = []

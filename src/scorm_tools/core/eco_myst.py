@@ -15,8 +15,9 @@ import yaml
 from .models import Course, Item, Organization, Resource, ScormVersion
 from .myst_ecosistema import Cache
 from .myst_render import CARPETA_DIAGRAMAS, ConversorMyst, EstadoPagina, slug
-from .myst_sitio import PaginaMyst, SitioMyst, cargar_sitio, leer_frontmatter
+from .myst_sitio import PaginaMyst, SitioMyst, cargar_config_scorm, cargar_sitio, leer_frontmatter
 
+APROBACION_POR_OMISION = 70
 RECURSO_COMUN = "RES-MYST-COMUN"
 ARCHIVOS_COMUNES = ("myst-scorm.js", "myst-scorm.css")
 MATHJAX = "https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-chtml.js"
@@ -143,12 +144,12 @@ def _course_a_dict(course: Course) -> dict[str, Any]:
 def myst_to_scorm(
     sitio_dir: Path,
     target_dir: Path,
-    version: ScormVersion = ScormVersion.SCORM_2004_4ED,
+    version: ScormVersion | None = None,
     titulo: str | None = None,
-    aprobacion: int = 70,
+    aprobacion: int | None = None,
     bancos_deckard: list[Path] | None = None,
     tema_dibu: str | None = None,
-    variantes_idkfa: int = 1,
+    variantes_idkfa: int | None = None,
     avisos: list[str] | None = None,
     forzar: bool = False,
     cache_dir: Path | None = None,
@@ -163,15 +164,25 @@ def myst_to_scorm(
     Un destino con archivos requiere `forzar` (ver `preparar_destino`). Las variantes de idkfa y
     los SVG de dibu se guardan en `cache_dir` (por omisión `<sitio>/_build/scorm-tools`) y se
     reusan en la próxima conversión; `resortear` vuelve a sortear las de idkfa.
+
+    Lo que no se pasa (None) se toma de `myst-scorm.yml` y, si tampoco está ahí, del valor por
+    omisión. Los bancos de deckard de ambos lados se suman.
     """
     if avisos is None:
         avisos = []
+    sitio = cargar_sitio(sitio_dir, avisos)
+    config = cargar_config_scorm(sitio.raiz, avisos)
+    version = version or ScormVersion(config.version or ScormVersion.SCORM_2004_4ED.value)
+    aprobacion = aprobacion if aprobacion is not None else (
+        config.aprobacion if config.aprobacion is not None else APROBACION_POR_OMISION)
     if not 0 <= aprobacion <= 100:
         raise ValueError("la nota de aprobación va de 0 a 100")
-    sitio = cargar_sitio(sitio_dir, avisos)
-    if titulo:
-        sitio.titulo = titulo
-    cache = Cache((cache_dir or sitio.raiz / CACHE_POR_OMISION) if usar_cache else None)
+    variantes_idkfa = variantes_idkfa or config.variantes_idkfa or 1
+    tema_dibu = tema_dibu or config.tema_dibu
+    bancos_deckard = list(bancos_deckard or []) + config.bancos_deckard
+    if titulo or config.titulo:
+        sitio.titulo = titulo or config.titulo or sitio.titulo
+    cache = Cache((cache_dir or config.cache or sitio.raiz / CACHE_POR_OMISION) if usar_cache else None)
     conversor = ConversorMyst(sitio, avisos, bancos_deckard, tema_dibu, variantes_idkfa, cache, resortear)
 
     renderizadas: list[tuple[PaginaMyst, list[str], str, EstadoPagina]] = []
@@ -239,6 +250,8 @@ def myst_to_scorm(
     if faltante is not None and sin_dibu:
         avisos.append(f"{faltante}: {sin_dibu} diagrama(s) quedan como YAML a la vista")
     notas: list[str] = []
+    if config.archivo:
+        notas.append(f"opciones tomadas de {config.archivo} (las de la línea de comandos tienen prioridad)")
     if not sitio.tiene_config:
         notas.append(f"{sitio.raiz} no tiene myst.yml: se tomaron todos los .md del directorio")
     if cache.usadas["idkfa"]:

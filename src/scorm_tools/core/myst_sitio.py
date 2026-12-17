@@ -16,6 +16,12 @@ from typing import Any
 import yaml
 
 ARCHIVO_CONFIG = "myst.yml"
+# La configuración de from-myst va aparte: mystmd avisa «extra key ignored» por cualquier clave
+# que no conoce, en la raíz de myst.yml y dentro de `project`.
+ARCHIVO_SCORM = "myst-scorm.yml"
+_CLAVES_SCORM = ("version", "titulo", "aprobacion", "banco_deckard", "tema_dibu", "variantes_idkfa", "cache")
+_VERSIONES = ("1.2", "2004-3ed", "2004-4ed")
+_PRESETS_DIBU = ("ink", "color", "high-contrast", "dark")
 _IGNORADOS = {"_build", "node_modules", "__pycache__", "site-packages"}
 _PORTADAS = ("index.md", "readme.md")
 _FRONTMATTER = re.compile(r"\A---[ \t]*\n(.*?\n)---[ \t]*\n", re.S)
@@ -51,6 +57,68 @@ class SitioMyst:
         for nodo in self.indice:
             salida.extend(nodo.paginas())
         return salida
+
+
+@dataclass
+class ConfigScorm:
+    """Opciones de from-myst guardadas con el sitio (`myst-scorm.yml`); None: no se fijó."""
+
+    archivo: Path | None = None
+    version: str | None = None
+    titulo: str | None = None
+    aprobacion: int | None = None
+    bancos_deckard: list[Path] = field(default_factory=list)
+    tema_dibu: str | None = None
+    variantes_idkfa: int | None = None
+    cache: Path | None = None
+
+
+def _entero(datos: dict[str, Any], clave: str, minimo: int, maximo: int | None = None) -> int | None:
+    valor = datos.get(clave)
+    if valor is None:
+        return None
+    if isinstance(valor, bool) or not isinstance(valor, int) or valor < minimo or (maximo is not None and valor > maximo):
+        rango = f"de {minimo} a {maximo}" if maximo is not None else f"desde {minimo}"
+        raise ValueError(f"{ARCHIVO_SCORM}: `{clave}` tiene que ser un entero {rango} (dice {valor!r})")
+    return valor
+
+
+def cargar_config_scorm(raiz: Path, avisos: list[str]) -> ConfigScorm:
+    """Lee `myst-scorm.yml` junto a `myst.yml`; las rutas son relativas al sitio."""
+    from .herramientas import sugerir
+
+    archivo = raiz / ARCHIVO_SCORM
+    if not archivo.is_file():
+        return ConfigScorm()
+    try:
+        datos = yaml.safe_load(archivo.read_text(encoding="utf-8")) or {}
+    except yaml.YAMLError as exc:
+        raise ValueError(f"{ARCHIVO_SCORM} no es YAML válido: {exc}") from exc
+    if not isinstance(datos, dict):
+        raise ValueError(f"{ARCHIVO_SCORM} tiene que ser un mapa de opciones (aprobacion:, tema_dibu:, …)")
+    for clave in datos:
+        if clave not in _CLAVES_SCORM:
+            avisos.append(f"{ARCHIVO_SCORM}: la opción `{clave}` no existe{sugerir(str(clave), _CLAVES_SCORM, '`{}`')}"
+                          " y se ignora")
+
+    config = ConfigScorm(archivo=archivo)
+    if datos.get("version") is not None:
+        config.version = str(datos["version"])
+        if config.version not in _VERSIONES:
+            raise ValueError(f"{ARCHIVO_SCORM}: `version` es {', '.join(_VERSIONES)} (dice {config.version!r})")
+    if datos.get("titulo") is not None:
+        config.titulo = str(datos["titulo"])
+    config.aprobacion = _entero(datos, "aprobacion", 0, 100)
+    config.variantes_idkfa = _entero(datos, "variantes_idkfa", 1)
+    bancos = datos.get("banco_deckard") or []
+    config.bancos_deckard = [(raiz / str(b)).resolve() for b in (bancos if isinstance(bancos, list) else [bancos])]
+    if datos.get("tema_dibu") is not None:
+        tema = str(datos["tema_dibu"])
+        # Un theme en archivo se resuelve contra el sitio (dibu lo buscaría en el directorio actual).
+        config.tema_dibu = tema if tema in _PRESETS_DIBU else str((raiz / tema).resolve())
+    if datos.get("cache") is not None:
+        config.cache = (raiz / str(datos["cache"])).resolve()
+    return config
 
 
 def leer_frontmatter(texto: str) -> dict[str, Any]:

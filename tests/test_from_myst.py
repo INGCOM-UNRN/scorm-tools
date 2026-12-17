@@ -463,6 +463,40 @@ def test_dibu_reusa_los_svg_y_separa_por_theme(sitio, tmp_path, dibu_simulado):
     assert llamadas.read_text().splitlines()[-1] == "batch --theme dark"
 
 
+def test_myst_scorm_yml_fija_las_opciones_y_la_cli_manda(sitio, tmp_path, dibu_simulado):
+    otro_banco = tmp_path / "otro-banco" / "contar-pares"
+    otro_banco.mkdir(parents=True)
+    shutil.copytree(sitio / "banco" / "contar-pares", otro_banco, dirs_exist_ok=True)
+    (sitio / "temas" / "practica.md").write_text("# P\n\n```{deckard} contar-pares\n```\n", encoding="utf-8")
+    (sitio / "myst-scorm.yml").write_text(
+        "version: '1.2'\ntitulo: Curso desde el archivo\naprobacion: 85\n"
+        "banco_deckard: ../otro-banco\ncache: ../mi-cache\n", encoding="utf-8")
+    destino = tmp_path / "curso"
+    datos = _convertir(sitio, destino)
+    assert datos["titulo"] == "Curso desde el archivo"
+    assert any("myst-scorm.yml" in n for n in datos["notas"])
+    curso = yaml.safe_load((destino / "scorm.yaml").read_text(encoding="utf-8"))
+    assert curso["version"] == "1.2"
+    assert _config_pagina(destino / "temas" / "quiz.html")["aprobacion"] == 85
+    assert "Contar pares" in (destino / "temas" / "practica.html").read_text(encoding="utf-8")
+    assert len(list((tmp_path / "mi-cache" / "dibu").rglob("*.svg"))) == 2  # `cache` relativa al sitio
+
+    datos = _convertir(sitio, tmp_path / "c2", "--aprobacion", "60", "--scorm-version", "2004-4ed", "-t", "CLI")
+    assert datos["titulo"] == "CLI"
+    assert _config_pagina(tmp_path / "c2" / "temas" / "quiz.html")["aprobacion"] == 60
+    assert yaml.safe_load((tmp_path / "c2" / "scorm.yaml").read_text(encoding="utf-8"))["version"] == "2004-4ed"
+
+
+def test_myst_scorm_yml_avisa_opciones_desconocidas_y_rechaza_valores_invalidos(sitio, tmp_path):
+    (sitio / "myst-scorm.yml").write_text("aprobasion: 80\n", encoding="utf-8")
+    datos = _convertir(sitio, tmp_path / "c1")
+    assert any("`aprobasion` no existe (¿quisiste decir `aprobacion`?)" in a for a in datos["avisos"])
+
+    (sitio / "myst-scorm.yml").write_text("aprobacion: 120\n", encoding="utf-8")
+    res = runner.invoke(app, ["from-myst", str(sitio), str(tmp_path / "c2")], env={"COLUMNS": "300"})
+    assert res.exit_code == 1 and "`aprobacion` tiene que ser un entero de 0 a 100" in res.output
+
+
 def test_destino_con_archivos_pide_force(sitio, tmp_path):
     destino = tmp_path / "curso"
     destino.mkdir()
