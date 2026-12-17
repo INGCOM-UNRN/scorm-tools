@@ -547,3 +547,104 @@ def test_partir_opciones_de_una_directiva():
     assert partir_opciones(":caption: Hola\n:width: 50%\ntype: stack\n") == (
         {"caption": "Hola", "width": "50%"}, "type: stack\n")
     assert partir_opciones("---\nalt: x\n---\ncuerpo") == ({"alt": "x"}, "cuerpo")
+
+
+# ---------------------------------------------------------------------------
+# Opciones de los cuestionarios
+# ---------------------------------------------------------------------------
+
+def test_opciones_del_cuestionario_llegan_al_runtime(sitio, tmp_path):
+    (sitio / "temas" / "quiz.md").write_text(
+        "# Q\n\n:::{voight} ../bancos/arreglos.gift\n:mezclar: todo\n:intentos: 2\n"
+        ":mostrar-correctas: al-agotar\n:aprobacion: 90\n:::\n", encoding="utf-8")
+    destino = tmp_path / "curso"
+    datos = _convertir(sitio, destino)
+    act = _config_pagina(destino / "temas" / "quiz.html")["actividades"][0]
+    assert (act["mezclar"], act["intentos"], act["mostrar"], act["aprobacion"]) == ("todo", 2, "al-agotar", 90)
+    assert not [a for a in datos["avisos"] if "quiz.md" in a]
+    # Con umbral propio aprueba la página, no el LMS por la medida: sin mastery_score.
+    curso = yaml.safe_load((destino / "scorm.yaml").read_text(encoding="utf-8"))
+    assert "mastery_score" not in curso["organizations"][0]["items"][2]["children"][0]
+
+
+def test_opciones_invalidas_o_desconocidas_se_avisan(sitio, tmp_path):
+    (sitio / "temas" / "quiz.md").write_text(
+        "# Q\n\n:::{voight} ../bancos/arreglos.gift\n:mezclar: a-veces\n:intentos: -1\n"
+        ":mostrar-correctas: al-agotar\n:intento: 3\n:::\n", encoding="utf-8")
+    destino = tmp_path / "curso"
+    avisos = "\n".join(_convertir(sitio, destino)["avisos"])
+    assert ":mezclar: 'a-veces' no es válido" in avisos
+    assert ":intentos: '-1' no es válido" in avisos
+    assert "al-agotar necesita :intentos:" in avisos
+    assert "no tiene la opción :intento: (¿quisiste decir :intentos:?)" in avisos
+    act = _config_pagina(destino / "temas" / "quiz.html")["actividades"][0]
+    assert not {"mezclar", "intentos"} & act.keys()
+
+
+CHROME = shutil.which("google-chrome") or shutil.which("chromium") or shutil.which("chromium-browser")
+
+API_SIMULADA = """<script>
+window.DATA = {};
+window.API_1484_11 = {Initialize: function () { return "true"; },
+  GetValue: function (k) { return window.DATA[k] || ""; },
+  SetValue: function (k, v) { window.DATA[k] = String(v); return "true"; },
+  Commit: function () { return "true"; }, Terminate: function () { return "true"; }};
+</script>
+"""
+
+
+def _en_chrome(pagina: Path, guion: str) -> dict:
+    """Carga la página con un LMS simulado, corre `guion` y devuelve lo que deja en window.SALIDA."""
+    import subprocess
+    html = pagina.read_text(encoding="utf-8")
+    html = html.replace("<link rel=", API_SIMULADA + "<link rel=", 1)
+    html = html.replace("</body>", "<script>window.SALIDA = {};\n" + guion +
+                        "\ndocument.body.insertAdjacentHTML('beforeend', '<pre id=\"SALIDA\">' + "
+                        "JSON.stringify(window.SALIDA).replace(/</g, '&lt;') + '</pre>');</script></body>")
+    prueba = pagina.with_name("prueba-" + pagina.name)
+    prueba.write_text(html, encoding="utf-8")
+    dom = subprocess.run([CHROME, "--headless=new", "--disable-gpu", "--no-sandbox", "--dump-dom", prueba.as_uri()],
+                         capture_output=True, text=True, timeout=60).stdout
+    # La última: la primera es el texto del propio guion.
+    encontradas = re.findall(r'<pre id="SALIDA">(.*?)</pre>', dom, re.S)
+    assert encontradas, dom[-2000:]
+    import html as html_mod
+    return json.loads(html_mod.unescape(encontradas[-1]))
+
+
+@pytest.mark.skipif(not CHROME, reason="requiere Chrome o Chromium")
+def test_intentos_mostrar_correctas_y_umbral_en_el_navegador(sitio, tmp_path):
+    (sitio / "temas" / "quiz.md").write_text(
+        "# Q\n\n:::{voight} ../bancos/arreglos.gift\n:mezclar: todo\n:intentos: 2\n"
+        ":mostrar-correctas: al-agotar\n:aprobacion: 90\n:::\n", encoding="utf-8")
+    destino = tmp_path / "curso"
+    _convertir(sitio, destino)
+    salida = _en_chrome(destino / "temas" / "quiz.html", r"""
+      function caja(i) { return document.querySelector('.pregunta[data-pregunta="' + i + '"]'); }
+      function responder(ok) {
+        caja(0).querySelector('input[value="' + (ok ? 0 : 1) + '"]').checked = true;
+        caja(1).querySelector('input[value="false"]').checked = true;
+        caja(2).querySelector('input').value = 'sizeof';
+        caja(3).querySelector('input').value = '16';
+        document.querySelector('#act-1 form').requestSubmit();
+      }
+      SALIDA.numeros = Array.prototype.map.call(document.querySelectorAll('.numero'), function (n) { return n.textContent; });
+      responder(false);
+      SALIDA.retro1 = caja(0).querySelector('.retro').textContent;
+      SALIDA.estado1 = DATA['cmi.success_status'];
+      responder(false);
+      SALIDA.retro2 = caja(0).querySelector('.retro').textContent;
+      SALIDA.resultado = document.querySelector('#act-1 .resultado').textContent;
+      SALIDA.cerrado = document.querySelector('#act-1 button').disabled;
+      SALIDA.estado2 = DATA['cmi.success_status'];
+      SALIDA.nota = DATA['cmi.score.raw'];
+      responder(true);
+      SALIDA.intentos = JSON.parse(DATA['cmi.suspend_data']).a['act-1'].intentos;
+    """)
+    assert salida["numeros"] == ["1.", "2.", "3.", "4."]  # renumeradas después de mezclar
+    assert "Respuesta correcta" not in salida["retro1"]  # quedaba un intento
+    assert "Respuesta correcta: 0." in salida["retro2"]
+    assert "No quedan intentos" in salida["resultado"] and salida["cerrado"] is True
+    # 75 no llega al umbral propio de 90 (con la aprobación de la página, 70, aprobaba).
+    assert salida["nota"] == "75" and salida["estado2"] == "failed"
+    assert salida["intentos"] == 2  # el tercer envío no cuenta

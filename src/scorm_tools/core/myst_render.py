@@ -77,6 +77,18 @@ _ROLES_HTML = {"sub": "sub", "subscript": "sub", "sup": "sup", "superscript": "s
                "kbd": "kbd", "code": "code", "u": "u", "underline": "u", "strike": "s",
                "del": "del", "emphasis": "em", "strong": "strong", "samp": "samp", "file": "code"}
 ROLES = {"ref", "numref", "eq", "term", "doc", "download", "math", "abbr"} | set(_ROLES_HTML)
+# Opciones que entiende cada directiva del ecosistema: una que no está se avisa con sugerencia.
+_OPCIONES_CUESTIONARIO = {"titulo", "title", "peso", "mezclar", "intentos", "mostrar-correctas", "aprobacion"}
+OPCIONES_DIRECTIVA = {
+    "dibu": {"caption", "label", "name", "alt", "width", "align", "class", "theme"},
+    "voight": _OPCIONES_CUESTIONARIO,
+    "cuestionario": _OPCIONES_CUESTIONARIO,
+    "idkfa": _OPCIONES_CUESTIONARIO | {"variantes"},
+    "deckard": {"titulo", "title", "solucion", "pistas"},
+}
+_MEZCLAR = {"no": "no", "false": "no", "opciones": "opciones", "true": "opciones", "si": "opciones",
+            "sí": "opciones", "preguntas": "preguntas", "todo": "todo"}
+_MOSTRAR = {"no": "no", "false": "no", "si": "si", "sí": "si", "true": "si", "al-agotar": "al-agotar"}
 _ETIQUETA = re.compile(r"^\(([^()\s]+)\)=[ \t]*$", re.M)
 _OPCION = re.compile(r"^:([\w\-]+):[ \t]*(.*)$")
 _DIRECTIVA = re.compile(r"^\{([\w:.\-]+)\}[ \t]*(.*)$")
@@ -93,10 +105,12 @@ class Actividad:
     evaluable: bool
     peso: float = 1.0
     claves: list[dict[str, Any]] = field(default_factory=list)
+    # mezclar, intentos, mostrar (las correctas) y aprobacion; solo las que se fijaron.
+    ajustes: dict[str, Any] = field(default_factory=dict)
 
     def a_json(self) -> dict[str, Any]:
         return {"id": self.id, "tipo": self.tipo, "titulo": self.titulo,
-                "evaluable": self.evaluable, "peso": self.peso, "claves": self.claves}
+                "evaluable": self.evaluable, "peso": self.peso, "claves": self.claves, **self.ajustes}
 
 
 @dataclass
@@ -504,6 +518,9 @@ class ConversorMyst:
     def _directiva(self, estado: EstadoPagina, nombre: str, argumento: str,
                    opciones: dict[str, str], cuerpo: str) -> str:
         desde = estado.desde_cuerpo
+        for opcion in opciones.keys() - OPCIONES_DIRECTIVA.get(nombre, set(opciones)):
+            pista = sugerir(opcion, OPCIONES_DIRECTIVA[nombre], ":{}:")
+            self._avisar(estado, f"{{{nombre}}} no tiene la opción :{opcion}:{pista}; se ignora")
         if nombre == "dibu":
             if argumento:
                 ruta = (estado.base / argumento).resolve()
@@ -724,8 +741,45 @@ class ConversorMyst:
                       '<p class="resultado" aria-live="polite"></p></form></section>\n')
         evaluable = any(not c.get("sin_clave") for c in claves)
         peso = float(opciones.get("peso") or 1)
-        estado.actividades.append(Actividad(act_id, "cuestionario", titulo, evaluable, peso, claves))
+        ajustes = self._ajustes_cuestionario(estado, opciones)
+        estado.actividades.append(Actividad(act_id, "cuestionario", titulo, evaluable, peso, claves, ajustes))
         return "\n".join(partes)
+
+    def _ajustes_cuestionario(self, estado: EstadoPagina, opciones: dict[str, str]) -> dict[str, Any]:
+        """Opciones de corrección del cuestionario; un valor que no se entiende se avisa y se ignora."""
+        ajustes: dict[str, Any] = {}
+
+        def avisar(opcion: str, esperado: str) -> None:
+            self._avisar(estado, f":{opcion}: {opciones[opcion]!r} no es válido ({esperado}); se ignora")
+
+        if "mezclar" in opciones:
+            valor = _MEZCLAR.get(opciones["mezclar"].strip().lower() or "true")
+            if valor is None:
+                avisar("mezclar", "no, opciones, preguntas o todo")
+            elif valor != "no":
+                ajustes["mezclar"] = valor
+        if "mostrar-correctas" in opciones:
+            valor = _MOSTRAR.get(opciones["mostrar-correctas"].strip().lower() or "true")
+            if valor is None:
+                avisar("mostrar-correctas", "no, si o al-agotar")
+            elif valor != "no":
+                ajustes["mostrar"] = valor
+        for opcion, minimo, maximo in (("intentos", 0, None), ("aprobacion", 0, 100)):
+            if opcion not in opciones:
+                continue
+            try:
+                numero = int(opciones[opcion])
+                if numero < minimo or (maximo is not None and numero > maximo):
+                    raise ValueError
+            except ValueError:
+                avisar(opcion, f"un entero de {minimo} a {maximo}" if maximo is not None else "un entero; 0 es sin límite")
+                continue
+            if opcion == "intentos" and numero == 0:
+                continue
+            ajustes[opcion] = numero
+        if ajustes.get("mostrar") == "al-agotar" and "intentos" not in ajustes:
+            self._avisar(estado, ":mostrar-correctas: al-agotar necesita :intentos:; las correctas no se muestran")
+        return ajustes
 
     # -- deckard -------------------------------------------------------------
 

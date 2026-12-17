@@ -270,7 +270,13 @@ def myst_to_scorm(
     for nombre in ARCHIVOS_COMUNES:
         (target_dir / nombre).write_text(activos.joinpath(nombre).read_text(encoding="utf-8"), encoding="utf-8")
 
-    evaluable_de = {e.archivo: any(a.evaluable for a in e.actividades) for *_, e in renderizadas}
+    # Con un umbral propio en alguna actividad, aprueba el SCO (success_status), no el LMS por la
+    # medida: en SCORM 2004 el objetivo con satisfiedByMeasure pisaría lo que informa la página.
+    evaluable_de = {
+        e.archivo: any(a.evaluable for a in e.actividades)
+        and not any("aprobacion" in a.ajustes for a in e.actividades)
+        for *_, e in renderizadas
+    }
     items_usados: set[str] = set()
 
     def item_de_pagina(nodo: PaginaMyst) -> Item:

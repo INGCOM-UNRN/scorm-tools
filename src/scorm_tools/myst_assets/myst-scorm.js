@@ -7,7 +7,9 @@
  *
  * - Una página sin actividades queda completa al abrirla.
  * - Con actividades, queda completa cuando están todas hechas; si alguna es evaluable,
- *   la nota es el promedio ponderado de las evaluables y define aprobado o desaprobado.
+ *   la nota es el promedio ponderado de las evaluables. Aprueba si ese promedio llega a la
+ *   aprobación de la página o, si alguna actividad fija la suya (:aprobacion:), si cada
+ *   evaluable llega a su propio umbral.
  * - Lo hecho se guarda en cmi.suspend_data: al volver a la página se ve lo entregado.
  */
 (function () {
@@ -119,7 +121,13 @@
       pesos += a.peso;
     });
     var nota = pesos ? Math.round(suma / pesos) : 0;
-    var aprobado = nota >= config.aprobacion;
+    var conUmbral = evaluables.some(function (a) { return typeof a.aprobacion === "number"; });
+    var aprobado = conUmbral
+      ? evaluables.every(function (a) {
+          var umbral = typeof a.aprobacion === "number" ? a.aprobacion : config.aprobacion;
+          return (estado[a.id].nota || 0) >= umbral;
+        })
+      : nota >= config.aprobacion;
     escribir("cmi.core.score.raw", "cmi.score.raw", nota);
     escribir("cmi.core.score.min", "cmi.score.min", 0);
     escribir("cmi.core.score.max", "cmi.score.max", 100);
@@ -162,20 +170,84 @@
     return { respondida: true, correcta: clave.correctas.indexOf(idx) !== -1, elegida: sel.value };
   }
 
+  function mezclar(lista) {
+    for (var i = lista.length - 1; i > 0; i--) {
+      var j = Math.floor(Math.random() * (i + 1));
+      var tmp = lista[i]; lista[i] = lista[j]; lista[j] = tmp;
+    }
+    return lista;
+  }
+
+  /** Reordena opciones y/o preguntas en la página; la corrección usa los índices originales. */
+  function aplicarMezcla(act, seccion) {
+    var modo = act.mezclar;
+    if (!modo) return;
+    if (modo === "opciones" || modo === "todo") {
+      seccion.querySelectorAll(".pregunta").forEach(function (caja) {
+        var etiquetas = Array.prototype.slice.call(caja.querySelectorAll("label.opcion"));
+        var ancla = caja.querySelector(".retro");
+        mezclar(etiquetas).forEach(function (l) { caja.insertBefore(l, ancla); });
+      });
+    }
+    if (modo === "preguntas" || modo === "todo") {
+      var form = seccion.querySelector("form");
+      var boton = form.querySelector("button[type=submit]");
+      var cajas = Array.prototype.slice.call(form.querySelectorAll(".pregunta"));
+      mezclar(cajas).forEach(function (c) { form.insertBefore(c, boton); });
+      form.querySelectorAll(".pregunta .numero").forEach(function (n, i) { n.textContent = (i + 1) + "."; });
+    }
+  }
+
+  /** HTML de la respuesta correcta, para :mostrar-correctas:. */
+  function textoCorrecta(clave, caja) {
+    if (clave.tipo === "vf") return clave.correcta ? "Verdadero" : "Falso";
+    if (clave.tipo === "corta") return clave.respuestas[0] || "";
+    if (clave.tipo === "numerica") {
+      var r = clave.respuestas[0] || {};
+      if (r.min !== undefined) return "entre " + r.min + " y " + r.max;
+      return String(r.value) + (r.tolerance ? " ± " + r.tolerance : "");
+    }
+    return (clave.correctas || []).map(function (j) {
+      var entrada = caja.querySelector('input[value="' + j + '"]');
+      var texto = entrada && entrada.parentNode.querySelector("span");
+      return texto ? texto.innerHTML : "";
+    }).join(" o ");
+  }
+
   function prepararCuestionario(act, seccion) {
     var form = seccion.querySelector("form");
+    var boton = form.querySelector("button[type=submit]");
     var resultado = seccion.querySelector(".resultado");
-    var cajas = seccion.querySelectorAll(".pregunta");
+    function caja(i) { return seccion.querySelector('.pregunta[data-pregunta="' + i + '"]'); }
+    function restantes() {
+      return act.intentos ? act.intentos - ((estado[act.id] && estado[act.id].intentos) || 0) : Infinity;
+    }
+    function cerrarSiAgotado() {
+      if (restantes() > 0) return false;
+      form.querySelectorAll("input").forEach(function (e) { e.disabled = true; });
+      boton.disabled = true;
+      return true;
+    }
+    function leyendaIntentos() {
+      var quedan = restantes();
+      if (quedan === Infinity) return "";
+      if (quedan <= 0) return " No quedan intentos.";
+      return quedan === 1 ? " Queda 1 intento." : " Quedan " + quedan + " intentos.";
+    }
+
+    aplicarMezcla(act, seccion);
     if (estado[act.id] && estado[act.id].hecha) {
-      resultado.textContent = act.evaluable
-        ? "Ya entregaste este cuestionario: " + estado[act.id].nota + "/100. Podés volver a entregarlo."
-        : "Ya registraste tu respuesta. Podés volver a entregarla.";
+      resultado.textContent = (act.evaluable
+        ? "Ya entregaste este cuestionario: " + estado[act.id].nota + "/100."
+        : "Ya registraste tu respuesta.") + (cerrarSiAgotado() ? " No quedan intentos." : leyendaIntentos() ||
+        " Podés volver a entregarlo.");
     }
     form.addEventListener("submit", function (ev) {
       ev.preventDefault();
-      var faltan = 0, correctas = 0, conClave = 0, elegidas = [];
+      if (restantes() <= 0) return;
+      var faltan = 0, correctas = 0, conClave = 0;
       var corregidas = act.claves.map(function (clave, i) {
-        var r = corregir(clave, cajas[i]);
+        var r = corregir(clave, caja(i));
         if (!r.respondida) faltan++;
         return r;
       });
@@ -185,33 +257,42 @@
           : "Faltan responder " + faltan + " preguntas.";
         return;
       }
+      var anterior = estado[act.id] || {};
+      var registro = { hecha: true, intentos: (anterior.intentos || 0) + 1 };
+      estado[act.id] = registro;
+      var agotado = restantes() <= 0;
+      var mostrar = act.mostrar === "si" || (act.mostrar === "al-agotar" && agotado);
+      var sinClave = [];
       corregidas.forEach(function (r, i) {
         var clave = act.claves[i];
-        var retro = cajas[i].querySelector(".retro");
-        elegidas.push(r.elegida);
+        var c = caja(i);
+        var retro = c.querySelector(".retro");
         var partes = [];
         if (r.correcta === null) {
+          sinClave.push(r.elegida);
           partes.push("Respuesta registrada: la corrige el equipo docente.");
         } else {
           conClave++;
           if (r.correcta) correctas++;
           partes.push(r.correcta ? "✓ Correcto." : "✗ Incorrecto.");
-          cajas[i].classList.toggle("correcta", r.correcta);
-          cajas[i].classList.toggle("incorrecta", !r.correcta);
+          c.classList.toggle("correcta", r.correcta);
+          c.classList.toggle("incorrecta", !r.correcta);
+          if (!r.correcta && mostrar) partes.push("Respuesta correcta: " + textoCorrecta(clave, c) + ".");
         }
         if (clave.retro && clave.retro[r.elegida]) partes.push(clave.retro[r.elegida]);
         if (clave.general) partes.push(clave.general);
         retro.innerHTML = partes.join(" ");
       });
-      var registro = { hecha: true, respuestas: elegidas };
+      // Solo lo que no se puede corregir acá se guarda para el equipo docente.
+      if (sinClave.length) registro.respuestas = sinClave;
       if (conClave) {
         registro.nota = Math.round((correctas / conClave) * 100);
         resultado.textContent = "Calificación: " + registro.nota + "/100 (" + correctas + " de " +
-          conClave + " correctas).";
+          conClave + " correctas)." + leyendaIntentos();
       } else {
-        resultado.textContent = "Respuestas registradas.";
+        resultado.textContent = "Respuestas registradas." + leyendaIntentos();
       }
-      estado[act.id] = registro;
+      cerrarSiAgotado();
       informar();
     });
   }
