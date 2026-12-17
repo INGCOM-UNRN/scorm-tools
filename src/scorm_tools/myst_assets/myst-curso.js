@@ -154,7 +154,7 @@
     Initialize: function () {
       actual = rutaDelMarco();
       valores = {};
-      if (porRuta[actual]) ultima = actual;
+      if (porRuta[actual]) mostrarPagina(actual);
       return "true";
     },
     GetValue: function (clave) {
@@ -189,10 +189,9 @@
     });
   }
 
-  marco.addEventListener("load", function () {
-    var ruta = rutaDelMarco();
-    var pg = ruta && porRuta[ruta];
-    if (!pg) return;
+  /** Índice, botones y título para la página que muestra el iframe. */
+  function mostrarPagina(ruta) {
+    var pg = porRuta[ruta];
     ultima = ruta;
     enlaces.forEach(function (a) {
       if (a.getAttribute("data-ruta") === ruta) a.setAttribute("aria-current", "page");
@@ -202,6 +201,14 @@
     siguiente.disabled = pg.orden === datos.paginas.length - 1;
     document.title = pg.titulo + " · " + datos.titulo;
     try { marco.contentDocument.documentElement.classList.add("en-curso"); } catch (e) { /* otro origen */ }
+  }
+
+  // Las páginas del curso llaman Initialize mientras cargan (ver arriba); el load cubre las que
+  // no tienen runtime, como un archivo descargable o una página suelta.
+  marco.addEventListener("load", function () {
+    var ruta = rutaDelMarco();
+    if (!ruta || !porRuta[ruta]) return;
+    mostrarPagina(ruta);
     escribir("cmi.core.lesson_location", "cmi.location", ruta);
     guardar();
     if (window.matchMedia("(max-width: 48rem)").matches) mostrarIndice(false);
