@@ -417,8 +417,54 @@ etiquetas del ecosistema convertidas en diagramas y actividades.
 | `--tema-dibu` | `str` | el de dibu (`ink`) | Theme de los diagramas: `ink`, `color`, `high-contrast`, `dark` o un archivo. |
 | `--variantes-idkfa` | `int` | `1` | Variantes que idkfa sortea por plantilla (cada una es una pregunta). |
 | `--build`, `-b` | `bool` | `False` | Compilar automáticamente a archivo .zip. |
-| `--force`, `-f` | `bool` | `False` | Escribir en el directorio aunque ya tenga archivos. |
-| `--json` | `bool` | `False` | Emite el resultado (páginas, actividades, diagramas, avisos) en JSON versionado. |
+| `--validate/--no-validate` | `bool` | `True` | Con `--build`, validar el paquete (XSD y reglas de Moodle). |
+| `--a11y` | `bool` | `False` | Con `--build`, revisar también la accesibilidad (WCAG 2.1 AA). |
+| `--force`, `-f` | `bool` | `False` | Reemplazar un destino con archivos; si lo generó from-myst, se vacía antes. |
+| `--estricto` | `bool` | `False` | Terminar con código 1 si hubo avisos (para CI). |
+| `--cache` | `Path` | `<sitio>/_build/scorm-tools` | Carpeta de la caché de idkfa y dibu. |
+| `--sin-cache` | `bool` | `False` | No leer ni guardar la caché. |
+| `--resortear` | `bool` | `False` | Sortear de nuevo las variantes de idkfa en lugar de reusar las de la caché. |
+| `--json` | `bool` | `False` | Emite el resultado (páginas, actividades, diagramas, avisos, notas, validación) en JSON versionado. |
+
+Lo que no se pasa por línea de comandos se toma de `myst-scorm.yml` (ver abajo) y, si tampoco
+está ahí, del valor por omisión de la tabla.
+
+#### Configuración del sitio: `myst-scorm.yml`
+Junto a `myst.yml`, para no repetir las opciones en cada conversión y versionarlas con el sitio.
+Va en un archivo aparte porque mystmd avisa «extra key ignored» por cualquier clave que no conoce
+en `myst.yml`. Las rutas son relativas al sitio.
+
+```yaml
+version: 2004-4ed          # 1.2 | 2004-3ed | 2004-4ed
+titulo: Programación I — Arreglos
+aprobacion: 70
+banco_deckard: [../banco]  # o un solo texto; se suma a los --banco-deckard
+tema_dibu: color           # un preset o un archivo de theme
+variantes_idkfa: 2
+cache: scorm-cache         # p. ej. una carpeta versionada, para fijar los sorteos
+```
+
+Una opción desconocida se avisa (con «¿quisiste decir…?»); un valor inválido es un error.
+
+#### Caché de idkfa y dibu
+Las variantes de idkfa (por plantilla y cantidad) y los SVG de dibu (por bloque, theme y versión
+de dibu) se guardan entre conversiones. Además de ahorrar tiempo, la caché mantiene las mismas
+preguntas al republicar el curso: un sorteo nuevo cambiaría la respuesta correcta de lo que los
+alumnos ya entregaron. Si la plantilla cambia, se sortea de nuevo; `--resortear` lo fuerza. La
+carpeta por omisión está dentro de `_build`, que `myst clean` borra: para conservar los sorteos,
+usá una carpeta versionada con `cache:` o `--cache`.
+
+#### Avisos, notas y `--estricto`
+Los avisos dicen archivo y línea (`temas/quiz.md:12: …`, la del bloque que lo origina; lo que viene
+de otro archivo, como el enunciado de un ejercicio, apunta a la directiva). Un nombre mal escrito
+trae sugerencia: `{voigth}` → «¿quisiste decir `{voight}`?», también para roles e ids de deckard.
+Las notas son informativas (MathJax desde la CDN, uso de la caché) y no cuentan para `--estricto`.
+
+#### Destino
+`from-myst` deja la marca `.from-myst` en el destino (no entra en el .zip). Con `--force`, un
+destino con la marca se vacía antes de escribir, para que no queden archivos de una conversión
+anterior; uno sin la marca no se borra: se escribe encima y se avisa. El destino no puede ser el
+sitio ni una carpeta que lo contenga.
 
 #### Estructura del curso
 - Cada entrada `file` del `toc` es un SCO; un `title` sin archivo es un grupo. Una página con
@@ -481,8 +527,8 @@ values: [3, 7, 1]
 
 #### Ejemplo de Invocación
 ```bash
-scorm-tools from-myst ./apunte ./scorm-apunte --banco-deckard ../banco --build
-scorm-tools validate ./scorm-apunte.zip --a11y
+scorm-tools from-myst ./apunte ./scorm-apunte --banco-deckard ../banco --build --a11y
+scorm-tools from-myst ./apunte ./scorm-apunte --force --estricto   # en CI
 ```
 
 ---

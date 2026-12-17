@@ -12,6 +12,13 @@ versiones según [SemVer](https://semver.org/lang/es/).
   diagramas de dibu (`{dibu}`, ```` ```estructura ````), ejercicios de deckard (`{deckard}`),
   tracing de idkfa (`{idkfa}`) y cuestionarios de voight (`{voight}`/`{cuestionario}`)
 - **doctor**: informar dibu, voight, idkfa y gcc como programas opcionales
+- **from-myst**: opciones del sitio en `myst-scorm.yml` (la línea de comandos tiene prioridad)
+- **from-myst**: caché de las variantes de idkfa y los SVG de dibu (`--cache`, `--sin-cache`,
+  `--resortear`); republicar ya no vuelve a sortear las preguntas
+- **from-myst**: avisos con archivo y línea, notas informativas aparte y `--estricto` para CI
+- **from-myst**: «¿quisiste decir…?» para directivas, roles, ids de deckard y opciones mal escritos
+- **from-myst**: `--build` valida el paquete (`--no-validate`, `--a11y`)
+- **from-myst**: `--force` vacía solo un destino que generó from-myst (marca `.from-myst`)
 
 ### Corregido
 

@@ -188,6 +188,18 @@ diagrama queda como YAML y la plantilla de idkfa se usa sin sortear (y sin calif
 respuesta correcta depende del sorteo). `SCORM_TOOLS_DIBU`, `SCORM_TOOLS_IDKFA` y
 `SCORM_TOOLS_VOIGHT` fijan la ruta de cada programa (vacías, lo desactivan).
 
+Para el trabajo de todos los días:
+
+- **`myst-scorm.yml`** junto a `myst.yml` guarda las opciones del sitio (`version`, `titulo`,
+  `aprobacion`, `banco_deckard`, `tema_dibu`, `variantes_idkfa`, `cache`); la línea de comandos
+  tiene prioridad.
+- **Caché** (`<sitio>/_build/scorm-tools`, o `--cache`): las variantes de idkfa y los SVG de dibu
+  se reusan, así que republicar no cambia las preguntas ya entregadas. `--resortear` sortea de nuevo.
+- **Avisos con línea** (`temas/quiz.md:12: …`) y sugerencias para nombres mal escritos
+  (`{voigth}` → `{voight}`); `--estricto` falla si hay avisos, para CI.
+- **`--build`** valida el paquete (y con `--a11y`, la accesibilidad).
+- **`--force`** vacía el destino solo si lo generó from-myst.
+
 ## Formato de `scorm.yaml`
 
 ```yaml
