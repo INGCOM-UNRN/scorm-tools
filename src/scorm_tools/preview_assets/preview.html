@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Vista previa · scorm-tools</title>
+<link rel="stylesheet" href="preview.css">
+</head>
+<body>
+<header class="barra">
+  <p><strong id="titulo">Curso</strong> <span class="etiqueta" id="version"></span></p>
+  <p class="aviso">LMS simulado de scorm-tools: lo que se ve es lo que el curso le informa a Moodle.</p>
+  <button type="button" id="reiniciar" title="Borra lo que se guardó de cada SCO, como un alumno nuevo">Empezar de cero</button>
+</header>
+<div class="cuerpo">
+  <nav aria-label="Organización del curso"><ul id="indice"></ul></nav>
+  <main>
+    <iframe id="sco" name="sco" title="SCO del curso"></iframe>
+  </main>
+  <aside aria-label="Lo que recibe el LMS">
+    <h2>SCO actual</h2>
+    <dl id="estado"><dt>—</dt><dd>Elegí un SCO del índice.</dd></dl>
+    <h2>Llamadas al API <button type="button" id="limpiar" class="chico">Limpiar</button></h2>
+    <ol id="registro" aria-live="polite"></ol>
+  </aside>
+</div>
+<script src="preview.js"></script>
+</body>
+</html>

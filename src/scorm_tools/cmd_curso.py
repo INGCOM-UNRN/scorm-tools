@@ -1,4 +1,4 @@
-"""Comandos de ciclo de vida del curso: doctor, init, build, validate, info."""
+"""Comandos de ciclo de vida del curso: doctor, init, build, validate, info, preview."""
 
 from __future__ import annotations
 
@@ -235,6 +235,47 @@ def info(
         res_table.add_row(r.identifier, r.href, r.scorm_type)
     console.print(res_table)
 
+
+
+@app.command()
+def preview(
+    source: Path = typer.Argument(
+        ..., exists=True, help="Curso: carpeta con imsmanifest.xml o scorm.yaml, o paquete .zip."
+    ),
+    puerto: int = typer.Option(
+        8000, "--puerto", "-p", min=0, max=65535, help="Puerto local; si está ocupado se prueban los siguientes."
+    ),
+    abrir: bool = typer.Option(True, "--abrir/--no-abrir", help="Abrir la vista previa en el navegador."),
+) -> None:
+    """Probá el curso en un LMS simulado: índice, estado de cada SCO y llamadas al API."""
+    import webbrowser
+
+    from .core.preview import PreviewError, crear_servidor, preparar, url_de
+
+    try:
+        curso = preparar(source)
+    except (PreviewError, CourseDescriptorError) as exc:
+        err_console.print(f"[red]Error:[/red] {exc}")
+        raise typer.Exit(1) from exc
+    try:
+        servidor = crear_servidor(curso, puerto)
+    except PreviewError as exc:
+        curso.cerrar()
+        err_console.print(f"[red]Error:[/red] {exc}")
+        raise typer.Exit(1) from exc
+    url = url_de(servidor)
+    console.print(f"Vista previa de «{curso.curso['titulo']}» (SCORM {curso.curso['version']}) en {url}", highlight=False)
+    console.print("Lo que guarda el LMS simulado queda en el navegador; «Empezar de cero» lo borra. "
+                  "Ctrl+C para terminar.", highlight=False)
+    if abrir:
+        webbrowser.open(url)
+    try:
+        servidor.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        servidor.server_close()
+        curso.cerrar()
 
 
 def _print_report(report: ValidationReport) -> None:
