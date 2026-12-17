@@ -44,6 +44,7 @@ class SitioMyst:
     titulo: str
     idioma: str
     indice: list[PaginaMyst]
+    tiene_config: bool = True
 
     def paginas(self) -> list[PaginaMyst]:
         salida: list[PaginaMyst] = []
@@ -163,8 +164,6 @@ def cargar_sitio(raiz: Path, avisos: list[str]) -> SitioMyst:
             raise ValueError(f"{ARCHIVO_CONFIG} no es YAML válido: {exc}") from exc
         if not isinstance(config, dict):
             raise ValueError(f"{ARCHIVO_CONFIG} tiene que ser un mapa (version, project, site)")
-    else:
-        avisos.append(f"{raiz} no tiene {ARCHIVO_CONFIG}: se toman todos los .md del directorio")
 
     proyecto = config.get("project") or {}
     if not isinstance(proyecto, dict):
@@ -188,4 +187,5 @@ def cargar_sitio(raiz: Path, avisos: list[str]) -> SitioMyst:
 
     titulo = str(proyecto.get("title") or (config.get("site") or {}).get("title") or paginas[0].titulo)
     idioma = str(proyecto.get("language") or "es")
-    return SitioMyst(raiz=raiz, titulo=titulo, idioma=idioma, indice=indice)
+    return SitioMyst(raiz=raiz, titulo=titulo, idioma=idioma, indice=indice,
+                     tiene_config=archivo_config.is_file())

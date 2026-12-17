@@ -306,6 +306,9 @@ def cmd_from_myst(
         False, "--force", "-f",
         help="Reemplazar un destino con archivos (si lo generó from-myst, se vacía antes).",
     ),
+    estricto: bool = typer.Option(
+        False, "--estricto", help="Terminar con código 1 si hubo avisos (para CI).",
+    ),
     json_output: bool = typer.Option(False, "--json", help="Emite el resultado en formato JSON versionado."),
 ) -> None:
     """Convertí un sitio MyST en un curso SCORM (diagramas dibu, idkfa, deckard y cuestionarios de voight)."""
@@ -324,7 +327,9 @@ def cmd_from_myst(
 
     if not json_output:
         for aviso in avisos:
-            err_console.print(f"[yellow]Aviso:[/yellow] {aviso}")
+            err_console.print(f"[yellow]Aviso:[/yellow] {aviso}", highlight=False)
+        for nota in resultado.notas:
+            err_console.print(f"[dim]Nota:[/dim] {nota}", highlight=False)
     zip_out = None
     informe = None
     if build:
@@ -337,7 +342,8 @@ def cmd_from_myst(
         _emit_json("from-myst", {
             "directorio": str(target), "titulo": resultado.course.title, "paginas": resultado.paginas,
             "actividades": resultado.actividades, "evaluables": resultado.evaluables,
-            "diagramas": resultado.diagramas, "avisos": avisos, "zip": str(zip_out) if zip_out else None,
+            "diagramas": resultado.diagramas, "avisos": avisos, "notas": resultado.notas,
+            "zip": str(zip_out) if zip_out else None,
             "validacion": informe.to_dict() if informe is not None else None,
         })
     else:
@@ -350,4 +356,8 @@ def cmd_from_myst(
         if informe is not None:
             _print_report(informe)
     if informe is not None and not informe.ok:
+        raise typer.Exit(1)
+    if estricto and avisos:
+        if not json_output:
+            err_console.print(f"[red]✗ {len(avisos)} aviso(s) con --estricto.[/red]")
         raise typer.Exit(1)

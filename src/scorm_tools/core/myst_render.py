@@ -23,6 +23,8 @@ import html
 import posixpath
 import re
 import unicodedata
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable
@@ -103,8 +105,14 @@ class EstadoPagina:
     base: Path  # carpeta contra la que se resuelven las rutas relativas
     actividades: list[Actividad] = field(default_factory=list)
     recursos: set[str] = field(default_factory=set)
-    diagramas: list[tuple[str, str, str, str]] = field(default_factory=list)
+    diagramas: list[tuple[str, str, str, str, int]] = field(default_factory=list)
     matematica: bool = False
+    # Línea de la página que se está renderizando (para los avisos). `origen` es cuánto sumarle a
+    # la línea de un token: un cuerpo de directiva empieza más abajo; None la congela (el
+    # Markdown de otro archivo, como el enunciado de un ejercicio, no es de esta página).
+    linea: int = 0
+    origen: int | None = 0
+    desde_cuerpo: int | None = None
     nivel: int = 1
     desplazamiento: int = 0
     tiene_h1: bool = False
@@ -201,9 +209,14 @@ class ConversorMyst:
     def relativa(estado: EstadoPagina, ruta: str) -> str:
         return posixpath.relpath(ruta, posixpath.dirname(estado.salida) or ".")
 
+    def ruta_fuente(self, archivo: Path) -> str:
+        """Cómo se nombra un archivo del sitio en los avisos (relativo a la raíz)."""
+        return self._ruta_en_paquete(archivo)
+
     def _avisar(self, estado: EstadoPagina, mensaje: str) -> None:
-        rel = self._ruta_en_paquete(estado.archivo)
-        self.avisos.append(f"{rel}: {mensaje}")
+        rel = self.ruta_fuente(estado.archivo)
+        donde = f"{rel}:{estado.linea}" if estado.linea else rel
+        self.avisos.append(f"{donde}: {mensaje}")
 
     # -- etiquetas para referencias cruzadas ---------------------------------
 
@@ -258,6 +271,24 @@ class ConversorMyst:
         )
         renderer: Any = md.renderer  # RendererHTML: el protocolo de markdown-it no declara `rules`
         originales = dict(renderer.rules)
+
+        def render(tokens: list[Token], options: Any, env: dict[str, Any]) -> str:
+            """RendererHTML.render, más la línea de cada bloque anotada en el estado."""
+            estado: EstadoPagina | None = env.get("estado")
+            salida = []
+            for i, token in enumerate(tokens):
+                if estado is not None and token.map and estado.origen is not None:
+                    estado.linea = estado.origen + token.map[0] + 1
+                if token.type == "inline":
+                    if token.children:
+                        salida.append(renderer.renderInline(token.children, options, env))
+                elif token.type in renderer.rules:
+                    salida.append(renderer.rules[token.type](tokens, i, options, env))
+                else:
+                    salida.append(renderer.renderToken(tokens, i, options, env))
+            return "".join(salida)
+
+        renderer.render = render
 
         def regla(nombre: str) -> Callable[[Callable[..., str]], Callable[..., str]]:
             def registrar(funcion: Callable[..., str]) -> Callable[..., str]:
@@ -357,13 +388,26 @@ class ConversorMyst:
         def _(tokens: list[Token], idx: int, options: Any, estado: EstadoPagina) -> str:
             info = tokens[idx].info.strip()
             if not info.startswith("{"):
-                return f'<div class="{html.escape(info)}">\n{self._md(estado, tokens[idx].content)}</div>\n'
+                interior = self._md(estado, tokens[idx].content, estado.linea)
+                return f'<div class="{html.escape(info)}">\n{interior}</div>\n'
             return self._bloque(estado, info, tokens[idx].content)
 
         return md
 
-    def _md(self, estado: EstadoPagina, texto: str) -> str:
-        return self.md.render(texto, {"estado": estado})
+    @contextmanager
+    def _en_linea(self, estado: EstadoPagina, origen: int | None) -> Iterator[None]:
+        """Renderiza con otro origen de líneas y deja la línea como estaba al terminar."""
+        antes = (estado.origen, estado.linea)
+        estado.origen = origen
+        try:
+            yield
+        finally:
+            estado.origen, estado.linea = antes
+
+    def _md(self, estado: EstadoPagina, texto: str, desde: int | None = None) -> str:
+        """Markdown anidado: `desde` es la línea de la página anterior a `texto` (None: otro archivo)."""
+        with self._en_linea(estado, desde):
+            return self.md.render(texto, {"estado": estado})
 
     def _md_linea(self, estado: EstadoPagina, texto: str) -> str:
         return self.md.renderInline(texto, {"estado": estado})
@@ -431,6 +475,9 @@ class ConversorMyst:
             return self._codigo(contenido, lenguaje)
         nombre, argumento = m.group(1).lower(), m.group(2).strip()
         opciones, cuerpo = partir_opciones(contenido)
+        # El cuerpo empieza después de la línea de apertura y de las opciones.
+        consumidas = contenido[: len(contenido) - len(cuerpo)].count("\n")
+        estado.desde_cuerpo = estado.linea + consumidas if estado.origen is not None else None
         try:
             return self._directiva(estado, nombre, argumento, opciones, cuerpo)
         except (OSError, ValueError, yaml.YAMLError) as exc:
@@ -451,6 +498,7 @@ class ConversorMyst:
 
     def _directiva(self, estado: EstadoPagina, nombre: str, argumento: str,
                    opciones: dict[str, str], cuerpo: str) -> str:
+        desde = estado.desde_cuerpo
         if nombre == "dibu":
             if argumento:
                 ruta = (estado.base / argumento).resolve()
@@ -467,7 +515,7 @@ class ConversorMyst:
         if nombre in _ADMONICIONES:
             titulo = argumento or _ADMONICIONES[nombre]
             clases = f"admonition {nombre} {opciones.get('class', '')}".strip()
-            interior = self._md(estado, cuerpo)
+            interior = self._md(estado, cuerpo, desde)
             if "dropdown" in opciones.get("class", "").split():
                 return (f'<details class="{html.escape(clases)}"{ident}><summary>{self._md_linea(estado, titulo)}'
                         f"</summary>\n{interior}</details>\n")
@@ -495,8 +543,10 @@ class ConversorMyst:
         if nombre in ("table", "list-table"):
             titulo = f"<p class=\"tabla-titulo\"><strong>{self._md_linea(estado, argumento)}</strong></p>" if argumento else ""
             if nombre == "list-table":
-                return f'<div class="tabla"{ident}>{titulo}{self._tabla_de_lista(estado, cuerpo, opciones)}</div>\n'
-            return f'<div class="tabla"{ident}>{titulo}{self._md(estado, cuerpo)}</div>\n'
+                with self._en_linea(estado, desde):
+                    tabla = self._tabla_de_lista(estado, cuerpo, opciones)
+                return f'<div class="tabla"{ident}>{titulo}{tabla}</div>\n'
+            return f'<div class="tabla"{ident}>{titulo}{self._md(estado, cuerpo, desde)}</div>\n'
         if nombre in ("iframe", "embed") and argumento.startswith(("http://", "https://")):
             titulo = opciones.get("title") or opciones.get("alt") or argumento
             return (f'<iframe src="{html.escape(argumento)}" title="{html.escape(titulo)}" '
@@ -508,7 +558,7 @@ class ConversorMyst:
             return ""
         if nombre in _CONTENEDORES:
             titulo = argumento or opciones.get("title", "")
-            interior = self._md(estado, cuerpo)
+            interior = self._md(estado, cuerpo, desde)
             if nombre in ("solution", "dropdown"):
                 resumen = titulo or ("Solución" if nombre == "solution" else "Ver más")
                 return (f'<details class="{nombre}"{ident}><summary>{self._md_linea(estado, resumen)}'
@@ -521,7 +571,7 @@ class ConversorMyst:
 
         pista = sugerir(nombre, DIRECTIVAS, "{{{}}}")
         self._avisar(estado, f"la directiva {{{nombre}}} no tiene equivalente en SCORM{pista}: se muestra su contenido")
-        return f'<div class="directiva-{html.escape(nombre)}"{ident}>\n{self._md(estado, cuerpo)}</div>\n'
+        return f'<div class="directiva-{html.escape(nombre)}"{ident}>\n{self._md(estado, cuerpo, desde)}</div>\n'
 
     def _figura(self, estado: EstadoPagina, nombre: str, argumento: str, opciones: dict[str, str],
                 cuerpo: str, ident: str) -> str:
@@ -535,7 +585,7 @@ class ConversorMyst:
         img = f'<img src="{html.escape(src)}" alt="{html.escape(alt)}"{estilo}>'
         if nombre == "image":
             return (img.replace("<img", f"<img{ident}", 1) if ident else img) + "\n"
-        epigrafe = f"<figcaption>{self._md(estado, cuerpo)}</figcaption>" if cuerpo.strip() else ""
+        epigrafe = f"<figcaption>{self._md(estado, cuerpo, estado.desde_cuerpo)}</figcaption>" if cuerpo.strip() else ""
         return f'<figure class="figura"{ident}>{img}{epigrafe}</figure>\n'
 
     def _tabla_de_lista(self, estado: EstadoPagina, cuerpo: str, opciones: dict[str, str]) -> str:
@@ -556,7 +606,7 @@ class ConversorMyst:
                 celda = self.md.renderer.render(tokens[inicio:i], self.md.options, {"estado": estado})
                 filas[-1].append(celda.strip())
         if not filas:
-            return self._md(estado, cuerpo)
+            return self._md(estado, cuerpo, estado.origen)
         encabezados = int(opciones.get("header-rows", "0") or 0)
         partes = ["<table>"]
         for n, fila in enumerate(filas):
@@ -582,7 +632,7 @@ class ConversorMyst:
             fallo = (f'<pre class="dibu-sin-dibujar" aria-label="Diagrama sin dibujar"><code>'
                      f"{html.escape(yaml.safe_dump(bloque, allow_unicode=True, sort_keys=False))}</code></pre>")
             marca = f"<!--dibu:{clave}:{len(estado.diagramas)}:{n}-->"
-            estado.diagramas.append((marca, clave, ok, fallo))
+            estado.diagramas.append((marca, clave, ok, fallo, estado.linea))
             imagenes.append(marca)
         ident = self._atributos_id(estado, opciones)
         clase = " ".join(["dibu", opciones.get("class", ""), f"align-{opciones['align']}" if opciones.get("align") else ""]).split()

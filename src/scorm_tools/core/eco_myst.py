@@ -31,6 +31,8 @@ class ResultadoMyst:
     actividades: int
     evaluables: int
     diagramas: int
+    # Lo que conviene saber pero no es un problema del sitio (no cuenta para --estricto).
+    notas: list[str]
 
 
 def _ident(texto: str, usados: set[str], prefijo: str) -> str:
@@ -198,7 +200,7 @@ def myst_to_scorm(
     total_actividades = total_evaluables = sin_dibu = 0
     for nodo, migas, cuerpo, estado in renderizadas:
         avisados: set[str] = set()
-        for marca, clave, ok, fallo in estado.diagramas:
+        for marca, clave, ok, fallo, linea in estado.diagramas:
             resultado = svgs.get(clave)
             if isinstance(resultado, str):
                 cuerpo = cuerpo.replace(marca, ok)
@@ -208,8 +210,8 @@ def myst_to_scorm(
                 sin_dibu += 1
                 if clave not in avisados and not isinstance(resultado, FileNotFoundError):
                     avisados.add(clave)
-                    origen = estado.archivo.relative_to(sitio.raiz).as_posix()
-                    avisos.append(f"{origen}: un diagrama de dibu no se dibujó ({resultado}); "
+                    origen = conversor.ruta_fuente(estado.archivo)
+                    avisos.append(f"{origen}:{linea}: un diagrama de dibu no se dibujó ({resultado}); "
                                   "queda su YAML a la vista")
         destino = target_dir / estado.salida
         destino.parent.mkdir(parents=True, exist_ok=True)
@@ -227,8 +229,11 @@ def myst_to_scorm(
     faltante = next((r for r in svgs.values() if isinstance(r, FileNotFoundError)), None)
     if faltante is not None and sin_dibu:
         avisos.append(f"{faltante}: {sin_dibu} diagrama(s) quedan como YAML a la vista")
+    notas: list[str] = []
+    if not sitio.tiene_config:
+        notas.append(f"{sitio.raiz} no tiene myst.yml: se tomaron todos los .md del directorio")
     if any(e.matematica for *_, e in renderizadas):
-        avisos.append("las fórmulas se muestran con MathJax desde cdn.jsdelivr.net: sin conexión se ven en LaTeX")
+        notas.append("las fórmulas se muestran con MathJax desde cdn.jsdelivr.net: sin conexión se ven en LaTeX")
 
     for rel, fuente in conversor.archivos.items():
         copia = target_dir / rel
@@ -274,4 +279,4 @@ def myst_to_scorm(
         yaml.dump(_course_a_dict(course), sort_keys=False, allow_unicode=True), encoding="utf-8"
     )
     return ResultadoMyst(course=course, paginas=len(renderizadas), actividades=total_actividades,
-                         evaluables=total_evaluables, diagramas=dibujados)
+                         evaluables=total_evaluables, diagramas=dibujados, notas=notas)

@@ -339,6 +339,43 @@ def test_un_nombre_sin_parecido_no_inventa_sugerencias(tmp_path):
     assert "quisiste decir" not in aviso
 
 
+def test_los_avisos_dicen_la_linea_de_la_pagina(tmp_path, dibu_simulado):
+    raiz = _escribir(tmp_path / "s", {"index.md": (
+        "# Inicio\n"                    # 1
+        "\n"                            # 2
+        "Texto con {reff}`x`.\n"        # 3
+        "\n"                            # 4
+        ":::{note}\n"                   # 5
+        ":class: algo\n"                # 6
+        "\n"                            # 7
+        "Mirá ![](no-existe.png).\n"    # 8
+        ":::\n"                         # 9
+        "\n"                            # 10
+        "```dibu\n"                     # 11
+        "type: roto\n"                  # 12
+        "```\n"                         # 13
+        "\n"                            # 14
+        "```{voight} falta.gift\n"      # 15
+        "```\n"                         # 16
+    )})
+    avisos = _convertir(raiz, tmp_path / "c")["avisos"]
+    assert any(a.startswith("index.md:3: el rol {reff}") for a in avisos)
+    assert any(a.startswith("index.md:8: el recurso «no-existe.png»") for a in avisos)
+    assert any(a.startswith("index.md:11: un diagrama de dibu no se dibujó") for a in avisos)
+    assert any(a.startswith("index.md:15: {voight} falta.gift") for a in avisos)
+
+
+def test_estricto_falla_con_avisos_pero_no_con_notas(tmp_path):
+    limpio = _escribir(tmp_path / "limpio", {"index.md": "# Inicio\n\nFórmula $x^2$.\n"})
+    datos = _convertir(limpio, tmp_path / "c1", "--estricto")
+    assert datos["avisos"] == [] and any("MathJax" in n for n in datos["notas"])
+
+    sucio = _escribir(tmp_path / "sucio", {"index.md": "# Inicio\n\n```{rara}\nx\n```\n"})
+    res = runner.invoke(app, ["from-myst", str(sucio), str(tmp_path / "c2"), "--estricto"])
+    assert res.exit_code == 1 and "--estricto" in res.output
+    assert (tmp_path / "c2" / "index.html").is_file()  # el curso se genera igual
+
+
 def test_destino_con_archivos_pide_force(sitio, tmp_path):
     destino = tmp_path / "curso"
     destino.mkdir()
