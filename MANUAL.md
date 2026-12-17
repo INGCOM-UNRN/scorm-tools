@@ -60,6 +60,7 @@ scorm-tools doctor
 | [`scorm-tools build`](#build) | Generá imsmanifest.xml y empaquetá el curso en un .zip para Moodle. |
 | [`scorm-tools validate`](#validate) | Validá un paquete SCORM contra el esquema XSD y reglas de Moodle. |
 | [`scorm-tools info`](#info) | Mostrá un resumen de la estructura del curso definida en scorm.yaml. |
+| [`scorm-tools preview`](#preview) | Probá el curso en un LMS simulado: índice, estado de cada SCO y llamadas al API. |
 | [`scorm-tools check-sequencing`](#checksequencing) | Verificá el grafo de secuenciamiento IMSSS y detectá ciclos o actividades huérfanas. |
 | [`scorm-tools check-size`](#checksize) | Audita el peso del paquete y su desglose por tipo de contenido para Moodle. |
 | [`scorm-tools moodle-config`](#moodleconfig) | Generá la configuración recomendada de actividad Moodle (moodle_settings.json). |
@@ -189,6 +190,47 @@ Mostrá un resumen de la estructura del curso definida en scorm.yaml.
 scorm-tools info <source>
 ```
 
+### `scorm-tools preview`
+
+Probá el curso en un LMS simulado: índice, estado de cada SCO y llamadas al API.
+
+#### Argumentos
+| Argumento | Tipo | Descripción |
+| :--- | :--- | :--- |
+| `source` | `Path` | Curso: carpeta con `imsmanifest.xml` o `scorm.yaml` (sin armar), o paquete `.zip`. |
+
+#### Opciones y Banderas
+| Opción / Banderas | Tipo | Por Defecto | Descripción |
+| :--- | :--- | :--- | :--- |
+| `--puerto`, `-p` | `int` | `8000` | Puerto local; si está ocupado se prueban los siguientes. |
+| `--abrir/--no-abrir` | `bool` | `True` | Abrir la vista previa en el navegador. |
+
+#### Qué muestra
+Sirve el curso en `127.0.0.1` (sin caché: al regenerar el curso, alcanza con recargar) y abre
+`/__preview/`, una página que hace de LMS:
+
+- el índice de la organización por omisión, con el estado (○ sin empezar, ◐ incompleto, ✓,
+  ✗) y la nota de cada SCO;
+- el SCO en un iframe, que encuentra el API de la versión del curso (`API` para 1.2,
+  `API_1484_11` para 2004; solo uno, como en un LMS);
+- el modelo de datos del SCO actual: completitud, aprobación, nota, `location`, cuánto de
+  `suspend_data` usa contra el límite de la versión (4096 en 1.2), sesiones y tiempo total;
+- las llamadas al API, con los errores (un `SetValue` antes de `Initialize`, un elemento de solo
+  lectura) en rojo.
+
+Lo guardado queda en el navegador, como un LMS que recuerda los intentos: al volver a un SCO
+llega `entry=resume`. «Empezar de cero» lo borra. El LMS simulado aplica lo que en Moodle decide
+el LMS y no el SCO: `masteryscore` en 1.2 y `scaled_passing_score` (`minNormalizedMeasure`) en
+2004 deciden el aprobado a partir de la nota, y `adl.nav.request` (`continue`, `previous`,
+`choice`) navega al terminar el SCO. No aplica el resto del secuenciamiento IMSSS
+(prerrequisitos, rollup): para eso está `check-sequencing`.
+
+#### Ejemplo de Invocación
+```bash
+scorm-tools from-myst ./apunte ./scorm-apunte --force && scorm-tools preview ./scorm-apunte
+scorm-tools preview curso.zip --puerto 9000 --no-abrir
+```
+
 ### `scorm-tools check-sequencing`
 
 Verificá el grafo de secuenciamiento IMSSS y detectá ciclos o actividades huérfanas.
@@ -241,7 +283,7 @@ Generá la configuración recomendada de actividad Moodle (moodle_settings.json)
 | Opción / Banderas | Tipo | Por Defecto | Descripción |
 | :--- | :--- | :--- | :--- |
 | `--output`, `-o` | `Optional[Path]` | `None` | Ruta donde guardar moodle_settings.json (opcional). |
-| `--grade-method` | `int` | `1` | Método de calificación: 1=Más alta, 2=Promedio, 3=Primer intento, 4=Último. |
+| `--grade-method` | `int` (0-3) | `1` | Método de calificación de Moodle: 0=Objetos de aprendizaje, 1=Más alta, 2=Promedio, 3=Suma. |
 | `--max-attempts` | `int` | `3` | Número máximo de intentos permitidos. |
 | `--popup` | `int` | `0` | Visualización: 0=Enmarcado en página, 1=Nueva ventana. |
 | `--json` | `bool` | `False` | Emite la configuración exclusivamente en JSON. |
@@ -424,6 +466,7 @@ etiquetas del ecosistema convertidas en diagramas y actividades.
 | `--cache` | `Path` | `<sitio>/_build/scorm-tools` | Carpeta de la caché de idkfa y dibu. |
 | `--sin-cache` | `bool` | `False` | No leer ni guardar la caché. |
 | `--resortear` | `bool` | `False` | Sortear de nuevo las variantes de idkfa en lugar de reusar las de la caché. |
+| `--un-sco/--un-sco-por-pagina` | `bool` | un SCO por página | Todo el sitio en un único SCO, con el índice al costado. |
 | `--json` | `bool` | `False` | Emite el resultado (páginas, actividades, diagramas, avisos, notas, validación) en JSON versionado. |
 
 Lo que no se pasa por línea de comandos se toma de `myst-scorm.yml` (ver abajo) y, si tampoco
@@ -442,6 +485,7 @@ banco_deckard: [../banco]  # o un solo texto; se suma a los --banco-deckard
 tema_dibu: color           # un preset o un archivo de theme
 variantes_idkfa: 2
 cache: scorm-cache         # p. ej. una carpeta versionada, para fijar los sorteos
+un_sco: false              # true: todo el sitio en un único SCO
 ```
 
 Una opción desconocida se avisa (con «¿quisiste decir…?»); un valor inválido es un error.
@@ -472,7 +516,24 @@ sitio ni una carpeta que lo contenga.
   no se lanza). Sin `toc` se toman los `.md` por carpeta, con `index.md`/`README.md` primero.
 - El runtime común (`myst-scorm.js`, `myst-scorm.css`) es un recurso `asset` del que dependen
   todos los SCO; las imágenes y los SVG de dibu se listan en el recurso de la página que los usa.
-- `mastery_score` va solo en las páginas con algo que calificar.
+- `mastery_score` va solo en las páginas con algo que calificar y sin umbral propio (`:aprobacion:`).
+- Junto al curso queda `moodle_settings.json`, la configuración recomendada de la actividad de
+  Moodle para este curso (no entra en el `.zip`): con cuestionarios, «Calificación promedio» de
+  las páginas con nota y nota mínima para finalizar; sin ellos, «Objetos de aprendizaje», que
+  cuenta las páginas completas. En ambos casos, intentos ilimitados sin forzar intentos nuevos
+  (el progreso queda en el intento) y la estructura del curso al costado si hay más de un SCO.
+
+#### Un solo SCO (`--un-sco`)
+Para sitios chicos, o cuando la navegación de Moodle entre muchos SCO incomoda. El paquete tiene
+un único SCO, `myst-curso.html`, con el índice del sitio al costado (✓ completa, ✗ desaprobada),
+«Anterior» y «Siguiente», y cada página en un iframe; en pantallas angostas el índice se abre con
+un botón. Las páginas son las mismas y se pueden abrir solas.
+
+El contenedor hace de LMS para las páginas y le informa al real la suma: progreso por páginas
+completas, completo cuando están todas, nota promedio de las páginas con cuestionarios (las no
+entregadas cuentan 0) y aprobado cuando aprueban todas. Guarda el estado de cada página y la
+última visitada, para retomar ahí. Con SCORM 1.2, `suspend_data` admite solo 4096 caracteres: en
+un curso con muchas actividades conviene 2004 (se avisa en las notas).
 
 #### MyST soportado
 Encabezados con ancla, frontmatter (`title`, `subtitle`), `(etiqueta)=`, `[](#etiqueta)`,
@@ -495,6 +556,10 @@ values: [3, 7, 1]
 :::{voight} bancos/arreglos.gift
 :titulo: Autoevaluación de arreglos
 :peso: 2
+:mezclar: opciones
+:intentos: 3
+:mostrar-correctas: al-agotar
+:aprobacion: 60
 :::
 
 :::{idkfa} plantillas/forpy.c
@@ -511,6 +576,18 @@ values: [3, 7, 1]
   Una lista de bloques se dibuja como varias imágenes en la misma figura.
 - **voight**: el código de los bancos (fullwidth, `·`, `↵`) se restaura en la página. Las
   preguntas que el cuestionario no sabe corregir (ensayo, emparejamiento, cloze) se informan.
+- **Opciones de los cuestionarios** (`{voight}` e `{idkfa}`):
+
+  | Opción | Valores | Efecto |
+  | :--- | :--- | :--- |
+  | `:peso:` | número (1) | Peso en el promedio de la página. |
+  | `:mezclar:` | `opciones`, `preguntas`, `todo` | Reordena en cada carga; la corrección no cambia. |
+  | `:intentos:` | entero (0: sin límite) | Entregas permitidas; después el formulario se cierra. |
+  | `:mostrar-correctas:` | `si`, `al-agotar` | Muestra la respuesta correcta de lo que se erró: siempre o al gastar los intentos. |
+  | `:aprobacion:` | 0 a 100 | Umbral propio: la página aprueba si cada cuestionario llega al suyo. |
+
+  Una opción mal escrita en una directiva del ecosistema se avisa con sugerencia
+  (`:intento:` → «¿quisiste decir `:intentos:`?»); un valor inválido se avisa y se ignora.
 - **idkfa**: necesita `idkfa`, `voight` y `gcc`. Sin ellos se usa la plantilla tal cual; si su
   `/*correcta*/` es una expresión que resuelve el sorteo, la actividad registra la respuesta sin
   calificarla.
@@ -522,13 +599,15 @@ values: [3, 7, 1]
 - Sin actividades: `completed` al abrir la página.
 - Ejercicios de deckard: «Marcar como realizado» registra la completitud, nunca una nota.
 - Cuestionarios: `cmi.score.raw`/`scaled` con el promedio ponderado (`:peso:`) de los
-  evaluables y `passed`/`failed` contra `--aprobacion`, cuando todas las actividades están hechas.
+  evaluables y `passed`/`failed` contra `--aprobacion` (o contra el `:aprobacion:` de cada
+  cuestionario), cuando todas las actividades están hechas.
 - Lo entregado queda en `cmi.suspend_data` y se muestra al volver a la página.
 
 #### Ejemplo de Invocación
 ```bash
 scorm-tools from-myst ./apunte ./scorm-apunte --banco-deckard ../banco --build --a11y
 scorm-tools from-myst ./apunte ./scorm-apunte --force --estricto   # en CI
+scorm-tools from-myst ./apunte ./scorm-apunte --un-sco --force && scorm-tools preview ./scorm-apunte
 ```
 
 ---

@@ -19,11 +19,19 @@ versiones según [SemVer](https://semver.org/lang/es/).
 - **from-myst**: «¿quisiste decir…?» para directivas, roles, ids de deckard y opciones mal escritos
 - **from-myst**: `--build` valida el paquete (`--no-validate`, `--a11y`)
 - **from-myst**: `--force` vacía solo un destino que generó from-myst (marca `.from-myst`)
+- **from-myst**: opciones de los cuestionarios `:mezclar:`, `:intentos:`, `:mostrar-correctas:` y
+  `:aprobacion:`; las opciones desconocidas de las directivas del ecosistema se avisan
+- **from-myst**: `moodle_settings.json` junto al curso, ajustado a varios SCO (fuera del `.zip`)
+- **from-myst**: `--un-sco` arma todo el sitio como un único SCO con índice propio
+- **preview**: probar un curso (carpeta o `.zip`) en un LMS simulado local
 
 ### Corregido
 
 - **manifest**: los `<file>` de un recurso van antes que sus `<dependency>`, como pide IMS CP
   (un recurso con dependencias no pasaba la validación XSD)
+- **moodle-config**: la calificación de los items anidados se tiene en cuenta (un curso con grupos
+  quedaba sin nota) y `--grade-method` describe los valores reales de Moodle (0 a 3)
+- **build**: `moodle_settings.json` ya no entra en el `.zip`
 
 ## [2027-A.0] - 2026-12-02
 

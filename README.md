@@ -199,6 +199,17 @@ Para el trabajo de todos los días:
   (`{voigth}` → `{voight}`); `--estricto` falla si hay avisos, para CI.
 - **`--build`** valida el paquete (y con `--a11y`, la accesibilidad).
 - **`--force`** vacía el destino solo si lo generó from-myst.
+- **Cuestionarios** con `:mezclar:`, `:intentos:`, `:mostrar-correctas:` y `:aprobacion:`.
+- **`--un-sco`**: todo el sitio en un único SCO, con el índice al costado.
+- **`moodle_settings.json`** junto al curso, con la configuración recomendada para Moodle.
+
+Para ver el curso como lo vería un alumno, sin subirlo a Moodle:
+
+```bash
+scorm-tools preview ./scorm-apunte      # o un .zip
+```
+
+Abre un LMS simulado con el índice, el estado y la nota de cada SCO, y las llamadas al API.
 
 ## Formato de `scorm.yaml`
 
@@ -254,6 +265,7 @@ internet.
 | `scorm-tools build` | Generá imsmanifest.xml y empaquetá el curso en un .zip para Moodle. |
 | `scorm-tools validate` | Validá un paquete SCORM contra el esquema XSD y reglas de Moodle. |
 | `scorm-tools info` | Mostrá un resumen de la estructura del curso definida en scorm.yaml. |
+| `scorm-tools preview` | Probá el curso en un LMS simulado: índice, estado de cada SCO y llamadas al API. |
 | `scorm-tools check-sequencing` | Verificá el grafo de secuenciamiento IMSSS y detectá ciclos o actividades huérfanas. |
 | `scorm-tools check-size` | Audita el peso del paquete y su desglose por tipo de contenido para Moodle. |
 | `scorm-tools moodle-config` | Generá la configuración recomendada de actividad Moodle (moodle_settings.json). |
